@@ -44,6 +44,9 @@ in
     "-DJPEGXL_ENABLE_BENCHMARK=OFF"
     "-DJPEGXL_ENABLE_EXAMPLES=OFF"
     "-DJPEGXL_ENABLE_TOOLS=OFF"
+    # Tests off with doCheck below: the jxl package runs libjxl's suite on
+    # the same sources; this library-only copy would only rebuild gtest and
+    # the test binaries for each consumer.
     "-DBUILD_TESTING=OFF"
   ]
     # cross-darwin static: pkgsStatic's -DCMAKE_LINK_SEARCH_START_STATIC=ON makes
@@ -65,5 +68,5 @@ in
   # carries for its own top-level libjxl.
   env = (oa.env or { })
     // lib.optionalAttrs (isEngine && pkgs.stdenv.hostPlatform.isAarch32) { CXXFLAGS = ""; };
-  doCheck = false;
+  doCheck = false; # see BUILD_TESTING above
 })
