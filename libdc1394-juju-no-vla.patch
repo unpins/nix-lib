@@ -1,0 +1,89 @@
+--- a/dc1394/juju/capture.c
++++ b/dc1394/juju/capture.c
+@@ -22,6 +22,7 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <alloca.h>
+ #include <string.h>
+ #include <sys/types.h>
+ #include <netinet/in.h>
+@@ -319,10 +320,13 @@
+ 		return DC1394_CAPTURE_IS_NOT_SET;
+ 	}
+ 
+-    struct {
++    struct juju_iso_event {
+         struct fw_cdev_event_iso_interrupt i;
+-		__u32 headers[craw->packets_per_frame*2 + 16]; // HPK 20161209
+-    } iso;
++		__u32 headers[]; // HPK 20161209
++    } *isop;
++    size_t isosize = sizeof *isop + (craw->packets_per_frame*2 + 16) * sizeof (__u32);
++#define iso (*isop)
++    isop = alloca (isosize);
+ 
+     if ( (policy<DC1394_CAPTURE_POLICY_MIN) || (policy>DC1394_CAPTURE_POLICY_MAX) )
+         return DC1394_INVALID_CAPTURE_POLICY;
+@@ -344,7 +348,7 @@
+             return DC1394_SUCCESS;
+         }
+ 
+-        len = read (craw->iso_fd, &iso, sizeof iso);
++        len = read (craw->iso_fd, isop, isosize);
+         if (len < 0) {
+             dc1394_log_error("Juju: dequeue failed to read a response: %m");
+             return DC1394_FAILURE;
+@@ -396,6 +400,7 @@
+ 
+     return DC1394_SUCCESS;
+ }
++#undef iso
+ 
+ dc1394error_t
+ dc1394_juju_capture_enqueue (platform_camera_t * craw,
+--- a/dc1394/juju/control.c
++++ b/dc1394/juju/control.c
+@@ -22,6 +22,7 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <alloca.h>
+ #include <errno.h>
+ #include <unistd.h>
+ #include <string.h>
+@@ -280,19 +281,22 @@
+ static int
+ juju_handle_event (platform_camera_t * cam)
+ {
+-    union {
++    union juju_event {
+         struct {
+             struct fw_cdev_event_response r;
+-            __u32 buffer[cam->max_response_quads];
++            __u32 buffer[1];
+         } response;
+         struct fw_cdev_event_bus_reset reset;
+         struct fw_cdev_event_iso_resource resource;
+-    } u;
++    } *up;
++    size_t usize = sizeof *up + cam->max_response_quads * sizeof (__u32);
+     int len, i;
++#define u (*up)
+     juju_response_info *resp_info;
+     juju_iso_info *iso_info;
+ 
+-    len = read (cam->fd, &u, sizeof u);
++    up = alloca (usize);
++    len = read (cam->fd, up, usize);
+     if (len < 0) {
+         dc1394_log_error("juju: Read failed: %m");
+         return -1;
+@@ -373,6 +377,7 @@
+ 
+     return 0;
+ }
++#undef u
+ 
+ static dc1394error_t
+ do_transaction(platform_camera_t * cam, int tcode, uint64_t offset,

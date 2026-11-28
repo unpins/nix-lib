@@ -1,0 +1,37 @@
+Gate the ipc:// transport (AF_UNIX, afunix.h) on _WIN32, not _MSC_VER.
+
+mingw has afunix.h too; with the _MSC_VER gate it reaches for <sys/socket.h>.
+
+--- a/src/ipc_address.hpp
++++ b/src/ipc_address.hpp
+@@ -7,7 +7,7 @@
+ 
+ #include <string>
+ 
+-#if defined _MSC_VER
++#ifdef _WIN32
+ #include <afunix.h>
+ #else
+ #include <sys/socket.h>
+--- a/src/ipc_connecter.cpp
++++ b/src/ipc_connecter.cpp
+@@ -16,7 +16,7 @@
+ #include "ipc_address.hpp"
+ #include "session_base.hpp"
+ 
+-#ifdef _MSC_VER
++#ifdef _WIN32
+ #include <afunix.h>
+ #else
+ #include <unistd.h>
+--- a/src/ipc_listener.cpp
++++ b/src/ipc_listener.cpp
+@@ -17,7 +17,7 @@
+ #include "socket_base.hpp"
+ #include "address.hpp"
+ 
+-#ifdef _MSC_VER
++#ifdef _WIN32
+ #ifdef ZMQ_IOTHREAD_POLLER_USE_SELECT
+ #error On Windows, IPC does not work with POLLER=select, use POLLER=epoll instead, or disable IPC transport
+ #endif

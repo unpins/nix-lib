@@ -190,11 +190,13 @@ let
       # ALSA's `pipewire`/`pulse` PCM plugin lives in its own object inside
       # the static libasound (audio.nix); the patch references it so the link
       # keeps it.
-      patches = pkgs.lib.optional stdenv.hostPlatform.isLinux ./ffmpeg-alsa-pipewire.patch
+      # v4l2: libv4l2's ioctl vs musl's POSIX one (patch header).
+      patches = pkgs.lib.optionals stdenv.hostPlatform.isLinux [ ./ffmpeg-alsa-pipewire.patch ./ffmpeg-v4l2-posix-ioctl.patch ]
         # engine: inline-asm probes that really assemble, and -lc++ where
         # ffmpeg says -lstdc++. Each patch header carries the why.
         ++ pkgs.lib.optional isEngine ./ffmpeg-engine-configure.patch
-        ++ pkgs.lib.optional (stdenv.hostPlatform.isRiscV or false) ./ffmpeg-riscv-hwprobe.patch
+        ++ pkgs.lib.optionals (stdenv.hostPlatform.isRiscV or false)
+          [ ./ffmpeg-riscv-hwprobe.patch ./ffmpeg-riscv-intmath-cxx.patch ]
         ++ pkgs.lib.optional (isEngine && isMinGW) ./ffmpeg-mingw-nonlocal-labels.patch;
 
       # pkgsBuildHost is the canonical "build tools that target host"
@@ -293,7 +295,7 @@ let
       installCheckPhase = ''
         runHook preInstallCheck
         src="-f lavfi -i testsrc2=s=64x64:r=25:d=0.4 -f lavfi -i sine=d=0.4"
-        for enc in ffv1 libaom-av1 libsvtav1 libvpx-vp9 libx264 libx265 libtheora \
+        for enc in ffv1 libaom-av1 libsvtav1 libvpx-vp9 libx264 libx265 libtheora liboapv \
                    libmp3lame libopus libvorbis; do
           case $enc in
             libmp3lame|libopus|libvorbis) map="-map 1:a -c:a $enc" ;;
@@ -419,6 +421,50 @@ let
       vidStabPkg      = ulib.nativeFixes.vid-stab   pkgsStaticScope;
       speexdspPkg     = ulib.nativeFixes.speexdsp   pkgsStaticScope;
       speexPkg        = ulib.nativeFixes.speex      pkgsStaticScope;
+      openapvStatic   = ulib.nativeFixes.openapv    pkgsStaticScope;
+      rav1eStatic     = ulib.nativeFixes.rav1e      pkgsStaticScope;
+      # The libraries nixpkgs' ffmpeg-full adds, each where nixpkgs builds
+      # it (lcevcdec has no ppc64le/riscv64, xevd/xeve are broken on
+      # aarch64-linux and have no code for other than x86/aarch64, see
+      # depFixes). Not by meta.platforms on mingw: gsm, codec2, lc3,
+      # vo-amrwbenc and opencolorio say `unix` there, untested rather than
+      # unsupported, and the mingw set builds them.
+      fullLibs = with pkgsStaticScope; let host = pkgsStaticScope.stdenv.hostPlatform; in builtins.filter
+        ({ deps, ... }: builtins.all (p: (host.isWindows || pkgsStaticScope.lib.meta.availableOn host p) && !(p.meta.broken or false)) deps)
+        [
+          { flag = "lcms2"; deps = [ lcms2 ]; }
+          { flag = "libjxl"; deps = [ libjxl ]; }
+          { flag = "libgsm"; deps = [ gsm ]; }
+          { flag = "libilbc"; deps = [ libilbc ]; }
+          { flag = "libcodec2"; deps = [ codec2 ]; }
+          { flag = "libshine"; deps = [ shine ]; }
+          { flag = "libsnappy"; deps = [ snappy ]; }
+          { flag = "liblc3"; deps = [ liblc3 ]; }
+          { flag = "libvo-amrwbenc"; deps = [ vo-amrwbenc ]; }
+          { flag = "libkvazaar"; deps = [ kvazaar ]; }
+          { flag = "librav1e"; deps = [ rav1eStatic ]; }
+          { flag = "libopenh264"; deps = [ openh264 ]; }
+          { flag = "libvvenc"; deps = [ vvenc ]; }
+          { flag = "libdavs2"; deps = [ davs2 ]; }
+          { flag = "libuavs3d"; deps = [ uavs3d ]; }
+          { flag = "libxavs"; deps = [ xavs ]; }
+          { flag = "libxavs2"; deps = [ xavs2 ]; }
+          { flag = "libxevd"; deps = [ xevd ]; }
+          { flag = "libxeve"; deps = [ xeve ]; }
+          { flag = "libaribb24"; deps = [ aribb24 ]; }
+          { flag = "libaribcaption"; deps = [ libaribcaption ]; }
+          { flag = "libzmq"; deps = [ zeromq ]; }
+          { flag = "libvmaf"; deps = [ libvmaf ]; }
+          { flag = "cairo"; deps = [ cairo ]; }
+          { flag = "libdvdread"; deps = [ libdvdread ]; }
+          { flag = "libdvdnav"; deps = [ libdvdnav ]; }
+          { flag = "libmodplug"; deps = [ libmodplug ]; }
+          { flag = "libflite"; deps = [ ((flite.override { audioBackend = "alsa"; alsa-lib = null; }).overrideAttrs (o: { buildInputs = [ ]; configureFlags = builtins.filter (f: !(lib.hasPrefix "--with-audio" f)) (o.configureFlags or [ ]) ++ [ "--with-audio=none" ]; })) ]; }
+          { flag = "liblcevc-dec"; deps = [ lcevcdec ]; }
+          { flag = "libopencolorio"; deps = [ opencolorio ]; }
+          { flag = "gmp"; deps = [ gmp ]; }
+          { flag = "whisper"; deps = [ whisper-cpp ]; }
+        ];
     in {
       flags = [
         # TLS (https, rtmps, DTLS for WHIP) and the RTMPE handshake. OpenSSL
@@ -431,6 +477,7 @@ let
         "--enable-openssl"
         "--enable-libsvtav1"
         "--enable-libx265"
+        "--enable-liboapv"
         "--enable-libwebp"
         "--enable-libvpx"
         "--enable-libsoxr"
@@ -471,7 +518,9 @@ let
         "--enable-libass"
         "--enable-libharfbuzz"
         "--enable-libfontconfig"
-      ];
+        "--enable-gray"
+        "--enable-hardcoded-tables"
+      ] ++ map (l: "--enable-${l.flag}") fullLibs;
       inputs = with pkgsStaticScope; [
         openssl      openssl.dev
         libwebp
@@ -485,7 +534,7 @@ let
         twolame
         opencore-amr
         zvbi         zvbi.dev
-      ]) ++ [ svtAv1NoLto x265Static x265Static.dev soxrNoOmp soxrNoOmp.dev srtOpenssl xvidStatic libsshOpenssl libsshOpenssl.dev libbluraySafe libristNoTest qrencodeStatic qrencodeStatic.dev rubberbandLean chromaprintLean gmeStatic libopenmptLean libopenmptLean.dev quircStatic speexPkg speexPkg.dev vidStabPkg ]
+      ]) ++ [ svtAv1NoLto x265Static x265Static.dev soxrNoOmp soxrNoOmp.dev srtOpenssl xvidStatic libsshOpenssl libsshOpenssl.dev libbluraySafe libristNoTest qrencodeStatic qrencodeStatic.dev rubberbandLean chromaprintLean gmeStatic libopenmptLean libopenmptLean.dev quircStatic speexPkg speexPkg.dev vidStabPkg openapvStatic ]
         ++ (with pkgsStaticScope; [
           freetype  freetype.dev
           fribidi   fribidi.dev
@@ -494,6 +543,7 @@ let
           fontconfig fontconfig.dev
         ])
         ++ [ librsvgStatic librsvgStatic.dev ]
+        ++ builtins.concatMap (l: l.deps) fullLibs
         # Off-engine musl only: nongnu libunwind for the `-lunwind` musl Rust
         # (librsvg) asks for. The engine links LLVM's libunwind itself, and
         # nongnu's i686 `_Unwind_Resume` needs a libc `setcontext` musl lacks.
@@ -519,13 +569,15 @@ rec {
   # `ff_mlp_{fir,iir}order_*` are ffmpeg's own module-level inline asm, absent
   # from the IR symbol table and materialized only at codegen.
   #
-  # Four groups: ffmpeg's own darwin backends (VideoToolbox/CoreMedia/
+  # Six groups: ffmpeg's own darwin backends (VideoToolbox/CoreMedia/
   # CoreVideo, AudioToolbox/CoreAudio, AVFoundation for the avfoundation
   # indev, OpenGL, Accelerate for vDSP's FFT); the text-rendering chain via
   # librsvg → pango → cairo (CoreText/CoreGraphics/ImageIO); glib's gio, which
   # reaches the macOS type and handler database (CoreServices), enumerates
   # mounts through DiskArbitration, and posts notifications through
-  # Foundation/AppKit; and CoreFoundation/CoreImage under those. glib arrives
+  # Foundation/AppKit; IOKit for libdvdcss's DVD drive access (under dvdread);
+  # whisper's CoreML encoder and, on Apple silicon, its Metal backend;
+  # and CoreFoundation/CoreImage under those. glib arrives
   # even though ffmpeg never links it directly — librsvg is a Rust `staticlib`
   # whose archive BUNDLES its native deps' objects. Ignored off darwin
   # (darwinFrameworkFlags is host-gated).
@@ -534,7 +586,7 @@ rec {
     "AudioToolbox" "CoreAudio" "OpenGL"
     "CoreText" "CoreGraphics" "CoreImage" "ImageIO" "Accelerate"
     "CoreServices" "CoreFoundation" "Foundation" "AppKit"
-    "DiskArbitration"
+    "DiskArbitration" "IOKit" "Metal" "CoreML"
   ];
 
   # Store paths FFmpeg's dependencies bake in as install-time defaults: locale
@@ -563,6 +615,214 @@ rec {
     native = nativeWith { installLibs = true; };
     windows = windowsWith { installLibs = true; };
   };
+
+  # Fixes for the libraries ffmpeg pulls in, shared by the native and the
+  # mingw scopes.
+  depFixes = prev:
+    let
+      isMinGW = prev.stdenv.hostPlatform.isMinGW or false;
+      # xeve/xevd build with -Werror: clang flags their `-1 << n` and the
+      # `-pthread` an all-static link never uses. The archive lands in
+      # lib/<name>/: moved up to lib/, where the .pc and the multicall link look.
+      xevNoWerror = p: p.overrideAttrs (o: {
+        patches = (o.patches or [ ]) ++ [ ./${o.pname}-static-only.patch ];
+        env = (o.env or { }) // {
+          NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "")
+            + " -Wno-error=shift-negative-value -Wno-error=unused-command-line-argument";
+        };
+        postFixup = (o.postFixup or "") + ''
+          mv $lib/lib/${o.pname}/lib${o.pname}.a $lib/lib/ && rmdir $lib/lib/${o.pname}
+        '';
+        # Only x86 and ARM64 SIMD, no C fallback: elsewhere it includes immintrin.h.
+        meta = o.meta // { platforms = prev.lib.platforms.x86 ++ prev.lib.platforms.aarch64; };
+      });
+      # Their configure tells endianness with `<cross-prefix>strings`, which the
+      # engine's bintools don't have.
+      crossStrings = p: p.overrideAttrs (o: {
+        preConfigure = (o.preConfigure or "") + ''
+          mkdir -p "$TMPDIR/strings"
+          ln -s ${prev.pkgsBuildBuild.binutils-unwrapped}/bin/strings "$TMPDIR/strings/${prev.stdenv.cc.targetPrefix}strings"
+          export PATH="$TMPDIR/strings:$PATH"
+        '';
+      });
+      # Their x86 asm is x86_64-only: on i686 `movq xmm, r32` doesn't assemble
+      # and davs2's dequant clobbers ebx (declares 2 regs, uses r3).
+      noAsm32 = p: p.overrideAttrs (o:
+        prev.lib.optionalAttrs (prev.stdenv.hostPlatform.isx86_32) {
+          configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-asm" ];
+        });
+    in {
+      fftw      = ulib.nativeFixes.fftw prev;
+      fftwFloat = ulib.nativeFixes.fftw (prev // { fftw = prev.fftwFloat; });
+      # libsndfile (pulled transitively) links the `libmpg123` attr —
+      # a distinct, already-libOnly package, NOT `mpg123` — whose
+      # mpg123/out123 CLI still gets built and dies on the engine LTO
+      # `undefined symbol: fputs`. Route it through the same lib-only
+      # fix (adds `--disable-components`). Overlay only `libmpg123`, not
+      # `mpg123`: libopenmpt re-applies `nativeFixes.mpg123` via
+      # `.override`, which would discard our overrideAttrs on an
+      # already-overlaid `mpg123`.
+      libmpg123 = ulib.nativeFixes.mpg123 prev;
+      libjxl = ulib.nativeFixes.libjxl prev;
+      gmp = ulib.nativeFixes.gmp prev;
+      # Test suites only: kvazaar's runs the HEVC reference decoder (hm →
+      # openmp → a whole musl LLVM; its postPatch names it even with the
+      # tests off), minizip-ng's git-clones googletest.
+      kvazaar = prev.kvazaar.overrideAttrs { doCheck = false; postPatch = ""; };
+      minizip-ng = prev.minizip-ng.overrideAttrs { doCheck = false; };
+      # The model-download script's wrapper is all that wants wget.
+      # whisper.pc lists the ggml archives in shared-lib order and leaves
+      # out ggml-cpu and the C++ runtime. With no wrapper left, mingw drops
+      # makeWrapper too: it splices to a mingw bash that can't build.
+      whisper-cpp = let
+        fixPc = ''
+          sed -i -e 's|^Libs: .*|Libs: -L''${libdir} -lwhisper -lggml -lggml-cpu -lggml-base|' \
+            -e '$a Libs.private: -lstdc++ -lm -pthread' "$out/lib/pkgconfig/whisper.pc"
+        '';
+        # macOS adds the CoreML encoder, the BLAS (Accelerate) and Metal
+        # backends, and the frameworks and libobjc they call.
+        fixPcDarwin = ''
+          libs=; for a in whisper whisper.coreml ggml ggml-cpu ggml-blas ggml-metal ggml-base; do
+            if [ -e "$out/lib/lib$a.a" ]; then libs="$libs -l$a"; fi
+          done
+          fw=; if [ -e "$out/lib/libggml-metal.a" ]; then fw="-framework Metal "; fi
+          sed -i -e "s|^Libs: .*|Libs: -L\''${libdir}$libs|" \
+            -e "\$a Libs.private: -lc++ -lobjc -framework Accelerate $fw-framework CoreML -framework Foundation -framework CoreFoundation" \
+            "$out/lib/pkgconfig/whisper.pc"
+        '';
+      in (prev.whisper-cpp.override { withSDL = false; }).overrideAttrs (o: {
+        postInstall = if prev.stdenv.hostPlatform.isDarwin then fixPcDarwin else fixPc;
+      } // prev.lib.optionalAttrs (prev.stdenv.hostPlatform.isDarwin && prev.stdenv.hostPlatform.isx86_64) {
+        # nixpkgs keeps Metal to aarch64 (`metalSupport`) but never turns off
+        # ggml's Apple default, so Intel Macs got it: on an Intel UHD 630 the
+        # GPU path transcribes garbage, seven times slower than the CPU.
+        cmakeFlags = o.cmakeFlags ++ [ (prev.lib.cmakeBool "GGML_METAL" false) ];
+      } // prev.lib.optionalAttrs isMinGW {
+        nativeBuildInputs = builtins.filter (x: (x.name or "") != "make-shell-wrapper-hook") o.nativeBuildInputs;
+        # ggml's archives come out unprefixed (ggml.a), which -lggml can't find.
+        postInstall = ''
+          for a in ggml ggml-base ggml-cpu; do mv "$out/lib/$a.a" "$out/lib/lib$a.a"; done
+        '' + fixPc;
+      });
+      # nixpkgs adds a gcc-only warning flag when `cc.isGNU`, which the
+      # engine's clang claims; clang warns on every compile, so all of
+      # vvenc's CMake flag probes (-msse4.1, -mavx…) read as unsupported.
+      # Its LTO archive step looks for an llvm-ar beside the compiler.
+      # Its -Werror holds on x86_64 and aarch64 only: clang elsewhere flags
+      # -Wshorten-64-to-32 (32-bit) and -Wpass-failed (SIMDe on ppc64le).
+      # Its SIMDe takes __builtin_roundeven where the compiler has it; with no
+      # instruction for it (armv7, riscv64) that is a call to roundeven, which
+      # musl lacks. rint is the same in the default rounding mode.
+      vvenc = let h = prev.stdenv.hostPlatform; in prev.vvenc.overrideAttrs (o: {
+        env = (o.env or { }) // { NIX_CFLAGS_COMPILE = "-Wno-uninitialized"
+          + prev.lib.optionalString (h.isAarch32 || h.isRiscV)
+            " -Dsimde_math_roundeven(v)=__builtin_rint(v) -Dsimde_math_roundevenf(v)=__builtin_rintf(v)"; };
+        cmakeFlags = o.cmakeFlags ++ prev.lib.optional (!(h.isx86_64 || h.isAarch64))
+          (prev.lib.cmakeBool "VVENC_ENABLE_WERROR" false);
+        # libvvenc.pc glues the absolute install dirs onto the prefix and
+        # leaves out the C++ runtime.
+        postFixup = (o.postFixup or "") + ''
+          sed -i -e "s|^libdir=.*|libdir=$lib/lib|" -e "s|^includedir=.*|includedir=$dev/include|" \
+            -e 's|^Libs.private:.*|Libs.private: -lstdc++ -lm -pthread|' $dev/lib/pkgconfig/libvvenc.pc
+        '';
+        preConfigure = (o.preConfigure or "") + ''
+          cmakeFlagsArray+=(-DCMAKE_C_COMPILER_AR=$(command -v $AR) -DCMAKE_CXX_COMPILER_AR=$(command -v $AR)
+            -DCMAKE_C_COMPILER_RANLIB=$(command -v $RANLIB) -DCMAKE_CXX_COMPILER_RANLIB=$(command -v $RANLIB))
+        '';
+      });
+      # Bundled webrtc code at C++14; abseil 202103 (the pinned one) is
+      # broken on musl and the current one needs C++17.
+      libilbc = (prev.libilbc.override { abseil-cpp_202103 = prev.abseil-cpp; }).overrideAttrs (o: {
+        postPatch = (o.postPatch or "") + ''
+          substituteInPlace CMakeLists.txt \
+            --replace-fail "set(CMAKE_CXX_STANDARD 14)" "set(CMAKE_CXX_STANDARD 17)"
+        '';
+      });
+      xeve = xevNoWerror prev.xeve;
+      xevd = (xevNoWerror prev.xevd).overrideAttrs (o:
+        prev.lib.optionalAttrs prev.stdenv.hostPlatform.isx86_32 {
+          patches = o.patches ++ [ ./xevd-itdq-unaligned.patch ];
+        });
+      davs2 = noAsm32 (crossStrings prev.davs2);
+      xavs2 = noAsm32 (crossStrings prev.xavs2);
+      # Its CMake knows 32-bit x86 only as i386/x86, so i686 builds no SSE
+      # sources while com_util.h, going by the compiler, still calls them.
+      uavs3d = if !prev.stdenv.hostPlatform.isx86_32 then prev.uavs3d else prev.uavs3d.overrideAttrs (o: {
+        postPatch = (o.postPatch or "") + ''
+          substituteInPlace source/CMakeLists.txt \
+            --replace-fail 'STREQUAL "i386" OR' 'STREQUAL "i386" OR "''${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "i686" OR'
+        '';
+      });
+      # A static expat still installs the CMake config of a shared one
+      # (libexpat.so, .dylib, .dll); OpenColorIO is the only consumer that reads it.
+      opencolorio = (prev.opencolorio.override {
+        pythonBindings = false; buildApps = false; glew = null; libglut = null;
+        expat = prev.expat.overrideAttrs (o: {
+          postFixup = (o.postFixup or "") + ''
+            for f in $dev/lib/cmake/expat-*/expat.cmake $dev/lib/cmake/expat-*/expat-noconfig.cmake; do
+              sed -i -e 's/expat::expat SHARED IMPORTED/expat::expat STATIC IMPORTED/' \
+                -e 's|lib/libexpat\.so[.0-9]*|lib/libexpat.a|g' -e '/IMPORTED_SONAME/d' "$f"
+            done
+          '' + prev.lib.optionalString isMinGW ''
+            # mingw names the import lib and the DLL instead.
+            sed -i -e '/IMPORTED_IMPLIB/d' -e 's|lib/libexpat\.dll\.a|lib/libexpat.a|g' \
+              -e 's|bin/libexpat-[0-9]*\.dll|lib/libexpat.a|g' $dev/lib/cmake/expat-*/expat-noconfig.cmake
+          '' + prev.lib.optionalString prev.stdenv.hostPlatform.isDarwin ''
+            sed -i 's|lib/libexpat[.0-9]*\.dylib|lib/libexpat.a|g' $dev/lib/cmake/expat-*/expat-noconfig.cmake
+          '';
+        });
+      }).overrideAttrs (o: {
+        doCheck = false; # the test binary links minizip-ng without its deps
+        cmakeFlags = (o.cmakeFlags or [ ]) ++ [ "-DOCIO_BUILD_TESTS=OFF" "-DOCIO_BUILD_GPU_TESTS=OFF" ];
+        # The .pc names none of the static deps.
+        postInstall = (o.postInstall or "") + ''
+          echo 'Requires.private: yaml-cpp pystring Imath minizip-ng expat' \
+            >> $out/lib/pkgconfig/OpenColorIO.pc
+        '';
+      } // prev.lib.optionalAttrs isMinGW {
+        # pkgsStatic propagates buildInputs; the mingw set does not.
+        propagatedBuildInputs = (o.propagatedBuildInputs or [ ]) ++ (o.buildInputs or [ ]);
+      });
+      # codec2 builds a code generator with the build cc, which would
+      # inherit the target's `-static` and look for a static glibc. Its
+      # lsp.c shares two function names with speex's.
+      codec2 = prev.codec2.overrideAttrs (o: {
+        env = (o.env or { }) // {
+          NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "")
+            + " -Dlpc_to_lsp=codec2_lpc_to_lsp -Dlsp_to_lpc=codec2_lsp_to_lpc";
+        };
+        preConfigure = (o.preConfigure or "") + ''
+          mkdir -p "$TMPDIR/bcc"
+          printf '%s\n' '#!${prev.buildPackages.runtimeShell}' 'unset NIX_CFLAGS_LINK' \
+            'exec ${prev.buildPackages.stdenv.cc}/bin/cc "$@"' > "$TMPDIR/bcc/cc"
+          chmod +x "$TMPDIR/bcc/cc"
+          export PATH="$TMPDIR/bcc:$PATH"
+        '';
+      });
+      # macOS: libdvdcss reads the drive through IOKit, which its .pc leaves out.
+      libdvdcss = if !prev.stdenv.hostPlatform.isDarwin then prev.libdvdcss else
+        prev.libdvdcss.overrideAttrs (o: {
+          postFixup = (o.postFixup or "") + ''
+            echo 'Libs.private: -framework IOKit -framework CoreFoundation' >> $out/lib/pkgconfig/libdvdcss.pc
+          '';
+        });
+      # The bundled SHA-1 (websocket) shares sha1_init with libssh's.
+      zeromq = prev.zeromq.overrideAttrs (o: {
+        env = (o.env or { }) // {
+          NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "")
+            + " -Dsha1_init=zmq_sha1_init -Dsha1_pad=zmq_sha1_pad"
+            + " -Dsha1_loop=zmq_sha1_loop -Dsha1_result=zmq_sha1_result";
+        };
+      });
+      # Its bundled MD5 exports OpenSSL's MD5_* names.
+      libaribcaption = prev.libaribcaption.overrideAttrs (o: {
+        env = (o.env or { }) // {
+          NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "")
+            + " -DMD5_Init=aribcc_MD5_Init -DMD5_Update=aribcc_MD5_Update"
+            + " -DMD5_Final=aribcc_MD5_Final";
+        };
+      });
+    };
 
   # The package set the native build sees.
   nativePkgs = origPkgs:
@@ -616,19 +876,7 @@ rec {
     #   logic (incl. the darwin openmp side-step) for single precision.
   origPkgs // {
       pkgsStatic = origPkgs.pkgsStatic.extend (final: prev:
-        {
-          fftw      = ulib.nativeFixes.fftw prev;
-          fftwFloat = ulib.nativeFixes.fftw (prev // { fftw = prev.fftwFloat; });
-          # libsndfile (pulled transitively) links the `libmpg123` attr —
-          # a distinct, already-libOnly package, NOT `mpg123` — whose
-          # mpg123/out123 CLI still gets built and dies on the engine LTO
-          # `undefined symbol: fputs`. Route it through the same lib-only
-          # fix (adds `--disable-components`). Overlay only `libmpg123`, not
-          # `mpg123`: libopenmpt re-applies `nativeFixes.mpg123` via
-          # `.override`, which would discard our overrideAttrs on an
-          # already-overlaid `mpg123`.
-          libmpg123 = ulib.nativeFixes.mpg123 prev;
-        }
+        depFixes prev
         # i686 only, so other arches keep their cache hit.
         // (if origPkgs.stdenv.hostPlatform.isx86_32 then {
           libvorbis = prev.libvorbis.overrideAttrs (o: {
@@ -640,6 +888,18 @@ rec {
         # one alsa-lib here is audio.nix's (see linuxOnlyExtras).
         // (if origPkgs.stdenv.hostPlatform.isLinux then {
           libsndfile = prev.libsndfile.override { alsa-lib = null; };
+          # Library only: the LD_PRELOAD wrappers and plugins are shared objects.
+          libv4l = (prev.libv4l.override { withBPF = false; }).overrideAttrs (o: {
+            mesonFlags = (o.mesonFlags or [ ]) ++ [ "-Dv4l-plugins=false" "-Dv4l-wrappers=false" ];
+          });
+          # clang rejects a variable-length array inside a struct. The .pc
+          # leaves out libraw1394, which a static link needs.
+          libdc1394 = prev.libdc1394.overrideAttrs (o: {
+            patches = (o.patches or [ ]) ++ [ ./libdc1394-juju-no-vla.patch ];
+            postInstall = (o.postInstall or "") + ''
+              echo 'Requires.private: libraw1394' >> $out/lib/pkgconfig/libdc1394-2.pc
+            '';
+          });
         } else { })
         // (if origPkgs.stdenv.hostPlatform.isDarwin then {
           glib       = ulib.nativeFixes.glib       prev;
@@ -721,12 +981,15 @@ rec {
             "--enable-libxcb-shm"
             "--enable-libxcb-xfixes"
             "--enable-libxcb-shape"
+            "--enable-libv4l2"
+            "--enable-libdc1394"
           ];
           inputs = with pkgs.pkgsStatic; [
             libcdio      libcdio.dev
             libcdio-paranoia
             libdrm       libdrm.dev
             libxcb       libxcb.dev
+            libv4l libdc1394 libraw1394
           ] ++ [
             libcacaTerm libcacaTerm.dev
             # ALSA with its configuration compiled in and the pulse/pipewire
@@ -763,16 +1026,16 @@ rec {
   windowsWith = opts: pkgs:
     let
       # The native scopes get retargetOpenssl from nix-lib; the mingw one
-      # does not, so apply it here (C:/ssl, as the `openssl` package does).
-      # Gated on the host: `extend` reaches this scope's buildPackages too,
-      # and retargeting the build machine's openssl rebuilds every build
-      # tool behind it.
-      cross = (ulib.mingwStaticCross pkgs).extend (final: prev: {
-        openssl =
-          if prev.stdenv.hostPlatform.isWindows
-          then prev.openssl.overrideAttrs (ulib.retargetOpenssl "C:/ssl")
-          else prev.openssl;
-      });
+      # does not, so apply it here (C:/ssl, as the `openssl` package does),
+      # with the same depFixes as the native set. Gated on the host:
+      # `extend` reaches this scope's buildPackages too, and retargeting the
+      # build machine's openssl rebuilds every build tool behind it.
+      cross = (ulib.mingwStaticCross pkgs).extend (final: prev:
+        if prev.stdenv.hostPlatform.isWindows
+        then depFixes prev // {
+          openssl = prev.openssl.overrideAttrs (ulib.retargetOpenssl "C:/ssl");
+        }
+        else { });
       extras = mkExtras cross;
     in
     mkFfmpeg cross ({

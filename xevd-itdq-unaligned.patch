@@ -1,0 +1,476 @@
+Unaligned SIMD loads/stores in the inverse transform.
+
+Its coefficient and output buffers are plain s16/s32 arrays, some on the
+stack (tb[], coef_temp_buf[]), with no alignment declared. x86_64 aligns
+large stack arrays to 16, 32-bit x86 does not: decoding segfaults on
+`movdqa` there. On a current CPU loadu/storeu cost the same when aligned.
+
+--- a/src_base/avx/xevd_itdq_avx.c
++++ b/src_base/avx/xevd_itdq_avx.c
+@@ -77,10 +77,10 @@
+ 
+             for (int j = 0; j < line; j += 8)
+             {
+-                r0 = _mm_load_si128((__m128i*)(pel_src + j));
+-                r1 = _mm_load_si128((__m128i*)(pel_src + i_src1 + j));
+-                r2 = _mm_load_si128((__m128i*)(pel_src + i_src2 + j));
+-                r3 = _mm_load_si128((__m128i*)(pel_src + i_src3 + j));
++                r0 = _mm_loadu_si128((__m128i*)(pel_src + j));
++                r1 = _mm_loadu_si128((__m128i*)(pel_src + i_src1 + j));
++                r2 = _mm_loadu_si128((__m128i*)(pel_src + i_src2 + j));
++                r3 = _mm_loadu_si128((__m128i*)(pel_src + i_src3 + j));
+                 a02 = _mm_unpacklo_epi16(r0, r2);
+                 b02 = _mm_unpackhi_epi16(r0, r2);
+                 a13 = _mm_unpacklo_epi16(r1, r3);
+@@ -119,14 +119,14 @@
+                 v2 = _mm256_unpacklo_epi64(t2, t3);
+                 v3 = _mm256_unpackhi_epi64(t2, t3);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,       _mm256_extracti128_si256(v0, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 4),  _mm256_extracti128_si256(v1, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  _mm256_extracti128_si256(v2, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 12), _mm256_extracti128_si256(v3, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 16), _mm256_extracti128_si256(v0, 1));
+-                _mm_store_si128((__m128i*)(pel_dst + 20), _mm256_extracti128_si256(v1, 1));
+-                _mm_store_si128((__m128i*)(pel_dst + 24), _mm256_extracti128_si256(v2, 1));
+-                _mm_store_si128((__m128i*)(pel_dst + 28), _mm256_extracti128_si256(v3, 1));
++                _mm_storeu_si128((__m128i*) pel_dst,       _mm256_extracti128_si256(v0, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 4),  _mm256_extracti128_si256(v1, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  _mm256_extracti128_si256(v2, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 12), _mm256_extracti128_si256(v3, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), _mm256_extracti128_si256(v0, 1));
++                _mm_storeu_si128((__m128i*)(pel_dst + 20), _mm256_extracti128_si256(v1, 1));
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), _mm256_extracti128_si256(v2, 1));
++                _mm_storeu_si128((__m128i*)(pel_dst + 28), _mm256_extracti128_si256(v3, 1));
+ 
+                 pel_dst += 32;
+             }
+@@ -219,10 +219,10 @@
+                 t0 = _mm256_unpacklo_epi32(v0, v1);
+                 t1 = _mm256_unpackhi_epi32(v0, v1);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,       _mm256_extracti128_si256(t0, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  _mm256_extracti128_si256(t1, 0));
+-                _mm_store_si128((__m128i*)(pel_dst + 16), _mm256_extracti128_si256(t0, 1));
+-                _mm_store_si128((__m128i*)(pel_dst + 24), _mm256_extracti128_si256(t1, 1));
++                _mm_storeu_si128((__m128i*) pel_dst,       _mm256_extracti128_si256(t0, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  _mm256_extracti128_si256(t1, 0));
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), _mm256_extracti128_si256(t0, 1));
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), _mm256_extracti128_si256(t1, 1));
+ 
+                 pel_dst += 32;
+             }
+@@ -273,14 +273,14 @@
+ 
+             for (int j = 0; j < line; j += 8)
+             {
+-                r0 = _mm_load_si128((__m128i*)(pel_src + j));
+-                r1 = _mm_load_si128((__m128i*)(pel_src + i_src1 + j));
+-                r2 = _mm_load_si128((__m128i*)(pel_src + i_src2 + j));
+-                r3 = _mm_load_si128((__m128i*)(pel_src + i_src3 + j));
+-                r4 = _mm_load_si128((__m128i*)(pel_src + i_src4 + j));
+-                r5 = _mm_load_si128((__m128i*)(pel_src + i_src5 + j));
+-                r6 = _mm_load_si128((__m128i*)(pel_src + i_src6 + j));
+-                r7 = _mm_load_si128((__m128i*)(pel_src + i_src7 + j));
++                r0 = _mm_loadu_si128((__m128i*)(pel_src + j));
++                r1 = _mm_loadu_si128((__m128i*)(pel_src + i_src1 + j));
++                r2 = _mm_loadu_si128((__m128i*)(pel_src + i_src2 + j));
++                r3 = _mm_loadu_si128((__m128i*)(pel_src + i_src3 + j));
++                r4 = _mm_loadu_si128((__m128i*)(pel_src + i_src4 + j));
++                r5 = _mm_loadu_si128((__m128i*)(pel_src + i_src5 + j));
++                r6 = _mm_loadu_si128((__m128i*)(pel_src + i_src6 + j));
++                r7 = _mm_loadu_si128((__m128i*)(pel_src + i_src7 + j));
+ 
+                 a1 = _mm_unpacklo_epi16(r1, r5);
+                 b1 = _mm_unpackhi_epi16(r1, r5);
+@@ -603,22 +603,22 @@
+ 
+             for (int j = 0; j < line; j += 8)
+             {
+-                r0  = _mm_load_si128((__m128i*)(pel_src + j));
+-                r1  = _mm_load_si128((__m128i*)(pel_src + i_src1  + j));
+-                r2  = _mm_load_si128((__m128i*)(pel_src + i_src2  + j));
+-                r3  = _mm_load_si128((__m128i*)(pel_src + i_src3  + j));
+-                r4  = _mm_load_si128((__m128i*)(pel_src + i_src4  + j));
+-                r5  = _mm_load_si128((__m128i*)(pel_src + i_src5  + j));
+-                r6  = _mm_load_si128((__m128i*)(pel_src + i_src6  + j));
+-                r7  = _mm_load_si128((__m128i*)(pel_src + i_src7  + j));
+-                r8  = _mm_load_si128((__m128i*)(pel_src + i_src8  + j));
+-                r9  = _mm_load_si128((__m128i*)(pel_src + i_src9  + j));
+-                r10 = _mm_load_si128((__m128i*)(pel_src + i_src10 + j));
+-                r11 = _mm_load_si128((__m128i*)(pel_src + i_src11 + j));
+-                r12 = _mm_load_si128((__m128i*)(pel_src + i_src12 + j));
+-                r13 = _mm_load_si128((__m128i*)(pel_src + i_src13 + j));
+-                r14 = _mm_load_si128((__m128i*)(pel_src + i_src14 + j));
+-                r15 = _mm_load_si128((__m128i*)(pel_src + i_src15 + j));
++                r0  = _mm_loadu_si128((__m128i*)(pel_src + j));
++                r1  = _mm_loadu_si128((__m128i*)(pel_src + i_src1  + j));
++                r2  = _mm_loadu_si128((__m128i*)(pel_src + i_src2  + j));
++                r3  = _mm_loadu_si128((__m128i*)(pel_src + i_src3  + j));
++                r4  = _mm_loadu_si128((__m128i*)(pel_src + i_src4  + j));
++                r5  = _mm_loadu_si128((__m128i*)(pel_src + i_src5  + j));
++                r6  = _mm_loadu_si128((__m128i*)(pel_src + i_src6  + j));
++                r7  = _mm_loadu_si128((__m128i*)(pel_src + i_src7  + j));
++                r8  = _mm_loadu_si128((__m128i*)(pel_src + i_src8  + j));
++                r9  = _mm_loadu_si128((__m128i*)(pel_src + i_src9  + j));
++                r10 = _mm_loadu_si128((__m128i*)(pel_src + i_src10 + j));
++                r11 = _mm_loadu_si128((__m128i*)(pel_src + i_src11 + j));
++                r12 = _mm_loadu_si128((__m128i*)(pel_src + i_src12 + j));
++                r13 = _mm_loadu_si128((__m128i*)(pel_src + i_src13 + j));
++                r14 = _mm_loadu_si128((__m128i*)(pel_src + i_src14 + j));
++                r15 = _mm_loadu_si128((__m128i*)(pel_src + i_src15 + j));
+ 
+                 a1 = _mm_unpacklo_epi16(r1, r9);
+                 b1 = _mm_unpackhi_epi16(r1, r9);
+@@ -1120,7 +1120,7 @@
+ 
+                 for (i = 0; i < 32; i++)
+                 {
+-                    r[i] = _mm_load_si128((__m128i*)(pel_src + i_src[i] + j));
++                    r[i] = _mm_loadu_si128((__m128i*)(pel_src + i_src[i] + j));
+                 }
+ 
+                 for (i = 0; i < 16; i++)
+@@ -1668,7 +1668,7 @@
+ 
+                 for (i = 0; i < 64; i++)
+                 {
+-                    r[i] = _mm_load_si128((__m128i*)(pel_src + i_src[i] + j));
++                    r[i] = _mm_loadu_si128((__m128i*)(pel_src + i_src[i] + j));
+                 }
+ 
+                 for (i = 0; i < 32; i++)
+--- a/src_base/sse/xevd_itdq_sse.c
++++ b/src_base/sse/xevd_itdq_sse.c
+@@ -111,10 +111,10 @@
+                 v2 = _mm_unpacklo_epi64(t2, t3);
+                 v3 = _mm_unpackhi_epi64(t2, t3);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,       v0);
+-                _mm_store_si128((__m128i*)(pel_dst + 4),  v1);
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  v2);
+-                _mm_store_si128((__m128i*)(pel_dst + 12), v3);
++                _mm_storeu_si128((__m128i*) pel_dst,       v0);
++                _mm_storeu_si128((__m128i*)(pel_dst + 4),  v1);
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  v2);
++                _mm_storeu_si128((__m128i*)(pel_dst + 12), v3);
+ 
+                 pel_dst += 16;
+             }
+@@ -207,8 +207,8 @@
+                 t0 = _mm_unpacklo_epi32(v0, v1);
+                 t1 = _mm_unpackhi_epi32(v0, v1);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,      t0);
+-                _mm_store_si128((__m128i*)(pel_dst + 8), t1);
++                _mm_storeu_si128((__m128i*) pel_dst,      t0);
++                _mm_storeu_si128((__m128i*)(pel_dst + 8), t1);
+ 
+                 pel_dst += 16;
+             }
+@@ -336,14 +336,14 @@
+                 v6 = _mm_unpacklo_epi64(t2, t3);
+                 v7 = _mm_unpackhi_epi64(t2, t3);
+ 
+-                _mm_store_si128((__m128i*)(pel_dst     ), v0);
+-                _mm_store_si128((__m128i*)(pel_dst + 4 ), v4);
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  v1);
+-                _mm_store_si128((__m128i*)(pel_dst + 12), v5);
+-                _mm_store_si128((__m128i*)(pel_dst + 16), v2);
+-                _mm_store_si128((__m128i*)(pel_dst + 20), v6);
+-                _mm_store_si128((__m128i*)(pel_dst + 24), v3);
+-                _mm_store_si128((__m128i*)(pel_dst + 28), v7);
++                _mm_storeu_si128((__m128i*)(pel_dst     ), v0);
++                _mm_storeu_si128((__m128i*)(pel_dst + 4 ), v4);
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  v1);
++                _mm_storeu_si128((__m128i*)(pel_dst + 12), v5);
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), v2);
++                _mm_storeu_si128((__m128i*)(pel_dst + 20), v6);
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), v3);
++                _mm_storeu_si128((__m128i*)(pel_dst + 28), v7);
+ 
+                 pel_dst += 32;
+             }
+@@ -497,10 +497,10 @@
+                 v2 = _mm_unpacklo_epi64(t2, t3);
+                 v3 = _mm_unpackhi_epi64(t2, t3);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,       v0);
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  v1);
+-                _mm_store_si128((__m128i*)(pel_dst + 16), v2);
+-                _mm_store_si128((__m128i*)(pel_dst + 24), v3);
++                _mm_storeu_si128((__m128i*) pel_dst,       v0);
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  v1);
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), v2);
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), v3);
+                 pel_dst += 32;
+             }
+         }
+@@ -689,22 +689,22 @@
+                 XEVD_ITDQ_TRANSPOS_SSE(v12, v13, v14, v15, t0, t1, t2, t3);
+ #undef XEVD_ITDQ_TRANSPOS_SSE
+ 
+-                _mm_store_si128((__m128i*)(pel_dst),      v0 );
+-                _mm_store_si128((__m128i*)(pel_dst + 4),  v4 );
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  v8 );
+-                _mm_store_si128((__m128i*)(pel_dst + 12), v12);
+-                _mm_store_si128((__m128i*)(pel_dst + 16), v1 );
+-                _mm_store_si128((__m128i*)(pel_dst + 20), v5 );
+-                _mm_store_si128((__m128i*)(pel_dst + 24), v9 );
+-                _mm_store_si128((__m128i*)(pel_dst + 28), v13);
+-                _mm_store_si128((__m128i*)(pel_dst + 32), v2 );
+-                _mm_store_si128((__m128i*)(pel_dst + 36), v6 );
+-                _mm_store_si128((__m128i*)(pel_dst + 40), v10);
+-                _mm_store_si128((__m128i*)(pel_dst + 44), v14);
+-                _mm_store_si128((__m128i*)(pel_dst + 48), v3 );
+-                _mm_store_si128((__m128i*)(pel_dst + 52), v7 );
+-                _mm_store_si128((__m128i*)(pel_dst + 56), v11);
+-                _mm_store_si128((__m128i*)(pel_dst + 60), v15);
++                _mm_storeu_si128((__m128i*)(pel_dst),      v0 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 4),  v4 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  v8 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 12), v12);
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), v1 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 20), v5 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), v9 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 28), v13);
++                _mm_storeu_si128((__m128i*)(pel_dst + 32), v2 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 36), v6 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 40), v10);
++                _mm_storeu_si128((__m128i*)(pel_dst + 44), v14);
++                _mm_storeu_si128((__m128i*)(pel_dst + 48), v3 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 52), v7 );
++                _mm_storeu_si128((__m128i*)(pel_dst + 56), v11);
++                _mm_storeu_si128((__m128i*)(pel_dst + 60), v15);
+ 
+                 pel_dst += 64;
+             }
+@@ -943,14 +943,14 @@
+                 v6 = _mm_unpackhi_epi64(t4, t5);
+                 v7 = _mm_unpackhi_epi64(t6, t7);
+ 
+-                _mm_store_si128((__m128i*) pel_dst,       v0);
+-                _mm_store_si128((__m128i*)(pel_dst + 8),  v1);
+-                _mm_store_si128((__m128i*)(pel_dst + 16), v2);
+-                _mm_store_si128((__m128i*)(pel_dst + 24), v3);
+-                _mm_store_si128((__m128i*)(pel_dst + 32), v4);
+-                _mm_store_si128((__m128i*)(pel_dst + 40), v5);
+-                _mm_store_si128((__m128i*)(pel_dst + 48), v6);
+-                _mm_store_si128((__m128i*)(pel_dst + 56), v7);
++                _mm_storeu_si128((__m128i*) pel_dst,       v0);
++                _mm_storeu_si128((__m128i*)(pel_dst + 8),  v1);
++                _mm_storeu_si128((__m128i*)(pel_dst + 16), v2);
++                _mm_storeu_si128((__m128i*)(pel_dst + 24), v3);
++                _mm_storeu_si128((__m128i*)(pel_dst + 32), v4);
++                _mm_storeu_si128((__m128i*)(pel_dst + 40), v5);
++                _mm_storeu_si128((__m128i*)(pel_dst + 48), v6);
++                _mm_storeu_si128((__m128i*)(pel_dst + 56), v7);
+                 pel_dst += 64;
+             }
+         }
+@@ -1153,38 +1153,38 @@
+                 XEVD_ITDQ_TRANSPOS_SSE(v[28], v[29], v[30], v[31],  t[0], t[1], t[2], t[3]);
+ #undef XEVD_ITDQ_TRANSPOS_SSE
+ 
+-                _mm_store_si128((__m128i*)(pel_dst),       v[ 0]);
+-                _mm_store_si128((__m128i*)(pel_dst +   4), v[ 4]);
+-                _mm_store_si128((__m128i*)(pel_dst +   8), v[ 8]);
+-                _mm_store_si128((__m128i*)(pel_dst +  12), v[12]);
+-                _mm_store_si128((__m128i*)(pel_dst +  16), v[16]);
+-                _mm_store_si128((__m128i*)(pel_dst +  20), v[20]);
+-                _mm_store_si128((__m128i*)(pel_dst +  24), v[24]);
+-                _mm_store_si128((__m128i*)(pel_dst +  28), v[28]);
+-                _mm_store_si128((__m128i*)(pel_dst +  32), v[ 1]);
+-                _mm_store_si128((__m128i*)(pel_dst +  36), v[ 5]);
+-                _mm_store_si128((__m128i*)(pel_dst +  40), v[ 9]);
+-                _mm_store_si128((__m128i*)(pel_dst +  44), v[13]);
+-                _mm_store_si128((__m128i*)(pel_dst +  48), v[17]);
+-                _mm_store_si128((__m128i*)(pel_dst +  52), v[21]);
+-                _mm_store_si128((__m128i*)(pel_dst +  56), v[25]);
+-                _mm_store_si128((__m128i*)(pel_dst +  60), v[29]);
+-                _mm_store_si128((__m128i*)(pel_dst +  64), v[ 2]);
+-                _mm_store_si128((__m128i*)(pel_dst +  68), v[ 6]);
+-                _mm_store_si128((__m128i*)(pel_dst +  72), v[10]);
+-                _mm_store_si128((__m128i*)(pel_dst +  76), v[14]);
+-                _mm_store_si128((__m128i*)(pel_dst +  80), v[18]);
+-                _mm_store_si128((__m128i*)(pel_dst +  84), v[22]);
+-                _mm_store_si128((__m128i*)(pel_dst +  88), v[26]);
+-                _mm_store_si128((__m128i*)(pel_dst +  92), v[30]);
+-                _mm_store_si128((__m128i*)(pel_dst +  96), v[ 3]);
+-                _mm_store_si128((__m128i*)(pel_dst + 100), v[ 7]);
+-                _mm_store_si128((__m128i*)(pel_dst + 104), v[11]);
+-                _mm_store_si128((__m128i*)(pel_dst + 108), v[15]);
+-                _mm_store_si128((__m128i*)(pel_dst + 112), v[19]);
+-                _mm_store_si128((__m128i*)(pel_dst + 116), v[23]);
+-                _mm_store_si128((__m128i*)(pel_dst + 120), v[27]);
+-                _mm_store_si128((__m128i*)(pel_dst + 124), v[31]);
++                _mm_storeu_si128((__m128i*)(pel_dst),       v[ 0]);
++                _mm_storeu_si128((__m128i*)(pel_dst +   4), v[ 4]);
++                _mm_storeu_si128((__m128i*)(pel_dst +   8), v[ 8]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  12), v[12]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  16), v[16]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  20), v[20]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  24), v[24]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  28), v[28]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  32), v[ 1]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  36), v[ 5]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  40), v[ 9]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  44), v[13]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  48), v[17]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  52), v[21]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  56), v[25]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  60), v[29]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  64), v[ 2]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  68), v[ 6]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  72), v[10]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  76), v[14]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  80), v[18]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  84), v[22]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  88), v[26]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  92), v[30]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  96), v[ 3]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 100), v[ 7]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 104), v[11]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 108), v[15]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 112), v[19]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 116), v[23]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 120), v[27]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 124), v[31]);
+ 
+                 pel_dst += 128;
+             }
+@@ -1783,70 +1783,70 @@
+                 XEVD_ITDQ_TRANSPOS_SSE(v[60], v[61], v[62], v[63],  t[0], t[1], t[2], t[3]);
+ #undef XEVD_ITDQ_TRANSPOS_SSE
+ 
+-                _mm_store_si128((__m128i*)(pel_dst),       v[ 0]);
+-                _mm_store_si128((__m128i*)(pel_dst +   4), v[ 4]);
+-                _mm_store_si128((__m128i*)(pel_dst +   8), v[ 8]);
+-                _mm_store_si128((__m128i*)(pel_dst +  12), v[12]);
+-                _mm_store_si128((__m128i*)(pel_dst +  16), v[16]);
+-                _mm_store_si128((__m128i*)(pel_dst +  20), v[20]);
+-                _mm_store_si128((__m128i*)(pel_dst +  24), v[24]);
+-                _mm_store_si128((__m128i*)(pel_dst +  28), v[28]);
+-                _mm_store_si128((__m128i*)(pel_dst +  32), v[32]);
+-                _mm_store_si128((__m128i*)(pel_dst +  36), v[36]);
+-                _mm_store_si128((__m128i*)(pel_dst +  40), v[40]);
+-                _mm_store_si128((__m128i*)(pel_dst +  44), v[44]);
+-                _mm_store_si128((__m128i*)(pel_dst +  48), v[48]);
+-                _mm_store_si128((__m128i*)(pel_dst +  52), v[52]);
+-                _mm_store_si128((__m128i*)(pel_dst +  56), v[56]);
+-                _mm_store_si128((__m128i*)(pel_dst +  60), v[60]);
+-                _mm_store_si128((__m128i*)(pel_dst +  64), v[ 1]);
+-                _mm_store_si128((__m128i*)(pel_dst +  68), v[ 5]);
+-                _mm_store_si128((__m128i*)(pel_dst +  72), v[ 9]);
+-                _mm_store_si128((__m128i*)(pel_dst +  76), v[13]);
+-                _mm_store_si128((__m128i*)(pel_dst +  80), v[17]);
+-                _mm_store_si128((__m128i*)(pel_dst +  84), v[21]);
+-                _mm_store_si128((__m128i*)(pel_dst +  88), v[25]);
+-                _mm_store_si128((__m128i*)(pel_dst +  92), v[29]);
+-                _mm_store_si128((__m128i*)(pel_dst +  96), v[33]);
+-                _mm_store_si128((__m128i*)(pel_dst + 100), v[37]);
+-                _mm_store_si128((__m128i*)(pel_dst + 104), v[41]);
+-                _mm_store_si128((__m128i*)(pel_dst + 108), v[45]);
+-                _mm_store_si128((__m128i*)(pel_dst + 112), v[49]);
+-                _mm_store_si128((__m128i*)(pel_dst + 116), v[53]);
+-                _mm_store_si128((__m128i*)(pel_dst + 120), v[57]);
+-                _mm_store_si128((__m128i*)(pel_dst + 124), v[61]);
+-                _mm_store_si128((__m128i*)(pel_dst + 128), v[ 2]);
+-                _mm_store_si128((__m128i*)(pel_dst + 132), v[ 6]);
+-                _mm_store_si128((__m128i*)(pel_dst + 136), v[10]);
+-                _mm_store_si128((__m128i*)(pel_dst + 140), v[14]);
+-                _mm_store_si128((__m128i*)(pel_dst + 144), v[18]);
+-                _mm_store_si128((__m128i*)(pel_dst + 148), v[22]);
+-                _mm_store_si128((__m128i*)(pel_dst + 152), v[26]);
+-                _mm_store_si128((__m128i*)(pel_dst + 156), v[30]);
+-                _mm_store_si128((__m128i*)(pel_dst + 160), v[34]);
+-                _mm_store_si128((__m128i*)(pel_dst + 164), v[38]);
+-                _mm_store_si128((__m128i*)(pel_dst + 168), v[42]);
+-                _mm_store_si128((__m128i*)(pel_dst + 172), v[46]);
+-                _mm_store_si128((__m128i*)(pel_dst + 176), v[50]);
+-                _mm_store_si128((__m128i*)(pel_dst + 180), v[54]);
+-                _mm_store_si128((__m128i*)(pel_dst + 184), v[58]);
+-                _mm_store_si128((__m128i*)(pel_dst + 188), v[62]);
+-                _mm_store_si128((__m128i*)(pel_dst + 192), v[ 3]);
+-                _mm_store_si128((__m128i*)(pel_dst + 196), v[ 7]);
+-                _mm_store_si128((__m128i*)(pel_dst + 200), v[11]);
+-                _mm_store_si128((__m128i*)(pel_dst + 204), v[15]);
+-                _mm_store_si128((__m128i*)(pel_dst + 208), v[19]);
+-                _mm_store_si128((__m128i*)(pel_dst + 212), v[23]);
+-                _mm_store_si128((__m128i*)(pel_dst + 216), v[27]);
+-                _mm_store_si128((__m128i*)(pel_dst + 220), v[31]);
+-                _mm_store_si128((__m128i*)(pel_dst + 224), v[35]);
+-                _mm_store_si128((__m128i*)(pel_dst + 228), v[39]);
+-                _mm_store_si128((__m128i*)(pel_dst + 232), v[43]);
+-                _mm_store_si128((__m128i*)(pel_dst + 236), v[47]);
+-                _mm_store_si128((__m128i*)(pel_dst + 240), v[51]);
+-                _mm_store_si128((__m128i*)(pel_dst + 244), v[55]);
+-                _mm_store_si128((__m128i*)(pel_dst + 248), v[59]);
+-                _mm_store_si128((__m128i*)(pel_dst + 252), v[63]);
++                _mm_storeu_si128((__m128i*)(pel_dst),       v[ 0]);
++                _mm_storeu_si128((__m128i*)(pel_dst +   4), v[ 4]);
++                _mm_storeu_si128((__m128i*)(pel_dst +   8), v[ 8]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  12), v[12]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  16), v[16]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  20), v[20]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  24), v[24]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  28), v[28]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  32), v[32]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  36), v[36]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  40), v[40]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  44), v[44]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  48), v[48]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  52), v[52]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  56), v[56]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  60), v[60]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  64), v[ 1]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  68), v[ 5]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  72), v[ 9]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  76), v[13]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  80), v[17]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  84), v[21]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  88), v[25]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  92), v[29]);
++                _mm_storeu_si128((__m128i*)(pel_dst +  96), v[33]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 100), v[37]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 104), v[41]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 108), v[45]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 112), v[49]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 116), v[53]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 120), v[57]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 124), v[61]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 128), v[ 2]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 132), v[ 6]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 136), v[10]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 140), v[14]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 144), v[18]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 148), v[22]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 152), v[26]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 156), v[30]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 160), v[34]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 164), v[38]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 168), v[42]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 172), v[46]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 176), v[50]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 180), v[54]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 184), v[58]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 188), v[62]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 192), v[ 3]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 196), v[ 7]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 200), v[11]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 204), v[15]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 208), v[19]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 212), v[23]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 216), v[27]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 220), v[31]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 224), v[35]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 228), v[39]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 232), v[43]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 236), v[47]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 240), v[51]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 244), v[55]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 248), v[59]);
++                _mm_storeu_si128((__m128i*)(pel_dst + 252), v[63]);
+ 
+                 pel_dst += 256;
+             }

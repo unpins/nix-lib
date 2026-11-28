@@ -69,4 +69,15 @@ in
   env = (oa.env or { })
     // lib.optionalAttrs (isEngine && pkgs.stdenv.hostPlatform.isAarch32) { CXXFLAGS = ""; };
   doCheck = false; # see BUILD_TESTING above
+} // lib.optionalAttrs isMinGW {
+  # The *_STATIC_DEFINEs sit in Cflags.private, which pkg-config 0.29 never
+  # prints; without them the headers declare dllimport and a static link
+  # fails. The library is static-only here, so they belong in Cflags.
+  postFixup = (oa.postFixup or "") + ''
+    for pc in $dev/lib/pkgconfig/libjxl*.pc; do
+      p=$(sed -n 's/^Cflags.private: //p' "$pc")
+      [ -n "$p" ] || { echo "no Cflags.private in $pc"; exit 1; }
+      sed -i "s|^Cflags: .*|& $p|" "$pc"
+    done
+  '';
 })

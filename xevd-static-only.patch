@@ -1,0 +1,84 @@
+Honor BUILD_SHARED_LIBS=OFF for the shared library.
+
+The xevd_dynamic targets are SHARED unconditionally, so a static build
+still links a shared object (which a static-only toolchain can't: i686
+musl rejects crt1's relocations in it) and installs it.
+
+--- a/src_base/CMakeLists.txt
++++ b/src_base/CMakeLists.txt
+@@ -15,13 +15,17 @@
+ 
+ include(GenerateExportHeader)
+ include_directories("${CMAKE_BINARY_DIR}")
++# A static build (BUILD_SHARED_LIBS=OFF) neither builds nor installs the shared library.
++if(DEFINED BUILD_SHARED_LIBS AND NOT BUILD_SHARED_LIBS)
++    set(DYNAMIC_EXCLUDE EXCLUDE_FROM_ALL)
++endif()
+ if("${ARM}" STREQUAL "TRUE")
+     add_library( ${LIB_NAME_BASE} STATIC ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_NEON_SRC} ${LIB_NEON_INC} )
+-    add_library( ${LIB_NAME_BASE}_dynamic SHARED ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_NEON_SRC} ${LIB_NEON_INC} )
++    add_library( ${LIB_NAME_BASE}_dynamic SHARED ${DYNAMIC_EXCLUDE} ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_NEON_SRC} ${LIB_NEON_INC} )
+ else()
+     add_library( ${LIB_NAME_BASE} STATIC ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_SSE_SRC} ${LIB_SSE_INC}
+                                        ${LIB_AVX_SRC} ${LIB_AVX_INC} )
+-    add_library( ${LIB_NAME_BASE}_dynamic SHARED ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_SSE_SRC} ${LIB_SSE_INC}
++    add_library( ${LIB_NAME_BASE}_dynamic SHARED ${DYNAMIC_EXCLUDE} ${LIB_API_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_SSE_SRC} ${LIB_SSE_INC}
+                                                ${LIB_AVX_SRC} ${LIB_AVX_INC} )
+ endif()
+ 
+@@ -124,6 +128,7 @@
+ # On non-DLL platforms shared library (libxevdb.so) will be installed to <prefix>/lib/xevdb.
+ # On DLL platforms the shred DLL (xevdb.dll) will be installed to <prefix>/bin and its import library will be installed to <prefix>/lib/xevdb/import
+ #
++if(NOT DYNAMIC_EXCLUDE)
+ install(TARGETS ${LIB_NAME_BASE}_dynamic
+         RUNTIME COMPONENT Libraries DESTINATION ${CMAKE_INSTALL_BINDIR}
+         LIBRARY
+@@ -132,6 +137,7 @@
+         ARCHIVE COMPONENT Development DESTINATION ${CMAKE_INSTALL_LIBDIR}
+         PUBLIC_HEADER COMPONENT Development DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${LIB_NAME_BASE}
+ )
++endif()
+ 
+ install( FILES
+     ${PROJECT_BINARY_DIR}/xevd_exports.h COMPONENT Development DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${LIB_NAME_BASE}
+--- a/src_main/CMakeLists.txt
++++ b/src_main/CMakeLists.txt
+@@ -27,15 +27,19 @@
+ include(GenerateExportHeader)
+ include_directories("${CMAKE_BINARY_DIR}")
+ 
++# A static build (BUILD_SHARED_LIBS=OFF) neither builds nor installs the shared library.
++if(DEFINED BUILD_SHARED_LIBS AND NOT BUILD_SHARED_LIBS)
++    set(DYNAMIC_EXCLUDE EXCLUDE_FROM_ALL)
++endif()
+ if("${ARM}" STREQUAL "TRUE")
+     add_library( ${LIB_NAME} STATIC ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC} 
+                                     ${LIB_NEON_SRC} ${LIB_NEON_INC} ${LIB_MAIN_NEON_SRC} ${LIB_MAIN_NEON_INC} )
+-    add_library( ${LIB_NAME}_dynamic SHARED ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC} 
++    add_library( ${LIB_NAME}_dynamic SHARED ${DYNAMIC_EXCLUDE} ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC} 
+                                     ${LIB_NEON_SRC} ${LIB_NEON_INC} ${LIB_MAIN_NEON_SRC} ${LIB_MAIN_NEON_INC} )
+ else()
+     add_library( ${LIB_NAME} STATIC ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC}
+                                     ${LIB_SSE_SRC} ${LIB_SSE_INC} ${LIB_MAIN_SSE_SRC} ${LIB_MAIN_SSE_INC} ${LIB_AVX_SRC} ${LIB_AVX_INC} ${LIB_MAIN_AVX_SRC} ${LIB_MAIN_AVX_INC} )
+-    add_library( ${LIB_NAME}_dynamic SHARED ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC}
++    add_library( ${LIB_NAME}_dynamic SHARED ${DYNAMIC_EXCLUDE} ${LIB_API_MAIN_SRC} ${XEVD_INC} ${LIB_BASE_SRC} ${LIB_BASE_INC} ${LIB_MAIN_SRC} ${LIB_MAIN_INC}
+                                             ${LIB_SSE_SRC} ${LIB_SSE_INC} ${LIB_MAIN_SSE_SRC} ${LIB_MAIN_SSE_INC} ${LIB_AVX_SRC} ${LIB_AVX_INC} ${LIB_MAIN_AVX_SRC} ${LIB_MAIN_AVX_INC} )
+ endif()
+ 
+@@ -140,6 +144,7 @@
+ # On non-DLL platforms shared library (libxevdb.so) will be installed to <prefix>/lib/xevdb.
+ # On DLL platforms the shred DLL (xevdb.dll) will be installed to <prefix>/bin and its import library will be installed to <prefix>/lib/xevdb/import
+ #
++if(NOT DYNAMIC_EXCLUDE)
+ install(TARGETS ${LIB_NAME}_dynamic
+         RUNTIME COMPONENT Libraries DESTINATION ${CMAKE_INSTALL_BINDIR}
+         LIBRARY
+@@ -148,6 +153,7 @@
+         ARCHIVE COMPONENT Development DESTINATION ${CMAKE_INSTALL_LIBDIR}
+         PUBLIC_HEADER COMPONENT Development DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${LIB_NAME}
+ )
++endif()
+ 
+ install( FILES
+     ${PROJECT_BINARY_DIR}/xevd_exports.h COMPONENT Development DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${LIB_NAME}

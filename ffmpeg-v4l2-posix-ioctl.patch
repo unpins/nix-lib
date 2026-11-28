@@ -1,0 +1,37 @@
+--- a/libavdevice/v4l2.c
++++ b/libavdevice/v4l2.c
+@@ -50,6 +50,22 @@
+ 
+ #if CONFIG_LIBV4L2
+ #include <libv4l2.h>
++#if HAVE_IOCTL_POSIX
++#include <stdarg.h>
++/* unpins: with a POSIX ioctl (musl) ioctl_f takes an int request, but
++ * v4l2_ioctl takes unsigned long; clang rejects the mismatched pointer.
++ * Going through unsigned int keeps the high VIDIOC_* bits from sign-extending
++ * past what libv4l2 compares against. */
++static int v4l2_ioctl_posix(int fd, int request, ...)
++{
++    va_list ap;
++    void *arg;
++    va_start(ap, request);
++    arg = va_arg(ap, void *);
++    va_end(ap);
++    return v4l2_ioctl(fd, (unsigned int)request, arg);
++}
++#endif
+ #endif
+ 
+ static const int desired_video_buffers = 256;
+@@ -146,7 +162,11 @@
+ 
+     if (s->use_libv4l2) {
+ #if CONFIG_LIBV4L2
++#if HAVE_IOCTL_POSIX
++#define v4l2_ioctl v4l2_ioctl_posix
++#endif
+         SET_WRAPPERS(v4l2_);
++#undef v4l2_ioctl
+ #else
+         av_log(ctx, AV_LOG_ERROR, "libavdevice is not built with libv4l2 support.\n");
+         return AVERROR(EINVAL);
