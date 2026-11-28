@@ -499,26 +499,22 @@
           let
             sysroot = unpinSysroot { inherit pkgs toolchain; triple = target; inherit optClass native cxx lto; };
             ltoArg = if lto then " -flto" else "";
-            # musl folds libm (and pthread/rt/dl/…) into libc — there is no separate
-            # libm.a. CMake's `find_library(m)` (e.g. libtiff's FindCMath) doesn't
-            # know that: finding no musl libm, it falls through to the build host's
-            # glibc `libm.so` and hardcodes that absolute path onto the link line.
-            # In the static-musl output those glibc-versioned math symbols (floor@
-            # GLIBC_2.2.5, pow@GLIBC_2.29, …) can't resolve, stay at address 0, and
-            # the first floor()/pow() call jumps to NULL → SIGSEGV at runtime (not a
-            # link error — the symbols are UND in a PIE with no interp). An empty
-            # libm.a (exactly what musl ships) on CMAKE_LIBRARY_PATH is found first,
-            # so find_library(m) resolves to it and the real math comes from libc.
-            # Linux-musl only: darwin has libm in libSystem, mingw ships a real libm.
-            # An empty `ar` archive is just the 8-byte global header — write it
-            # directly rather than shelling out to `ar`. Under a cross set
-            # `buildPackages.binutils` is the target-prefixed wrapper (its bin/ has
-            # `<triple>-ar`, no bare `ar`), so `bin/ar` is exit-127 on every cross
-            # target; the literal header needs no binutils and is byte-identical to
-            # what `ar rcs` emits for a memberless archive.
-            muslLibmStub = pkgs.runCommand "unpin-musl-libm-stub" { } ''
+            # musl folds libm, libpthread, libdl, … into libc and installs each as an
+            # empty archive; the engine's libc has none of them. CMake's
+            # find_library (libtiff's FindCMath, a `-lpthread`/`-ldl` from a .pc
+            # such as pcre2's) then falls through to the build host's glibc `.so`
+            # and hardcodes that path onto the link line. Same arch, it links and
+            # the glibc-versioned symbols stay UND at address 0 (floor() → SIGSEGV
+            # at runtime); cross, ld.lld rejects the file as incompatible. The same
+            # empty archives on CMAKE_LIBRARY_PATH are found first, and the real
+            # symbols come from libc. Linux-musl only: darwin has them in
+            # libSystem, mingw ships real ones. An empty archive is just the 8-byte
+            # global header (`ar` is target-prefixed under a cross set).
+            muslEmptyLibs = pkgs.runCommand "unpin-musl-empty-libs" { } ''
               mkdir -p $out/lib
-              printf '!<arch>\n' > $out/lib/libm.a
+              for l in crypt dl m pthread resolv rt util xnet; do
+                printf '!<arch>\n' > $out/lib/lib$l.a
+              done
             '';
             # wchar_t IS ISO 10646 — why the engine says so at all is the mk()
             # comment below, whose "every unpin target is Linux/musl" was written
@@ -1364,10 +1360,9 @@ EOF
             ({ dontPatchELF = true;
                hardeningDisable =
                  nixpkgs.lib.remove "stackprotector" cc.defaultHardeningFlags; }
-              # See muslLibmStub: keep CMake's find_library(m) off the host glibc
-              # libm.so. Linux-musl only (darwin/windows have a real libm).
+              # See muslEmptyLibs.
               // nixpkgs.lib.optionalAttrs (!isDarwinTarget && !isWinTarget) {
-                CMAKE_LIBRARY_PATH = "${muslLibmStub}/lib";
+                CMAKE_LIBRARY_PATH = "${muslEmptyLibs}/lib";
               }
               # The engine feeds the SDK via SDKROOT inside the cc wrapper (see
               # darwinEnvSetup), which covers every compile/link. But some nixpkgs
