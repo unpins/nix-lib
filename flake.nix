@@ -3913,7 +3913,23 @@ CBODY
               for __a in $__union; do
                 _unpin_split_members "$__bcu" "$__a" bc b
               done
-              if [ -f "$__bcu" ]; then ${llvm} llvm-ar s "$__bcu"; else ${llvm} llvm-ar rc "$__bcu"; fi''}
+              if [ -f "$__bcu" ]; then ${llvm} llvm-ar s "$__bcu"; else ${llvm} llvm-ar rc "$__bcu"; fi
+              # `--whole-archive` also takes a member whose every definition an
+              # earlier member already made, which on-demand archive pulls (the
+              # ELF fold) never would: ffmpeg builds fflcms2.c into both
+              # libavcodec and libavfilter. Drop exactly those, first one wins;
+              # a partial overlap stays and fails the link as a real conflict.
+              __bdup=$(${llvm} llvm-nm -A --defined-only --extern-only "$__bcu" 2>/dev/null | awk '
+                function flush() { if (cur == "") return; if (n > 0 && dup == n) print cur; else for (i = 1; i <= n; i++) def[sy[i]] = 1 }
+                { m = $1; sub(/:$/, "", m); k = split(m, p, ":"); m = p[k]; s = $NF
+                  if (m != cur) { flush(); cur = m; n = 0; dup = 0 }
+                  sy[++n] = s; if (s in def) dup++ }
+                END { flush() }')
+              if [ -n "$__bdup" ]; then
+                echo "multicall(shared): dropping duplicate members:" $__bdup >&2
+                ${llvm} llvm-ar d "$__bcu" $__bdup
+                ${llvm} llvm-ar s "$__bcu"
+              fi''}
               # native SIMD from the shared archives (once). BEFORE the bitcode
               # fold, because that fold needs to know what the natives reference.
               _unpin_collect "$module/lib/module_native.a" $__union
