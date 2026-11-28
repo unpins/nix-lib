@@ -4658,10 +4658,11 @@ CBODY
 
         # Rebuild `drv` with every dep in `drv.override.__functionArgs` swapped
         # for its `pkgsStatic` counterpart (.a-only), falling back to
-        # `dropSharedLibs` when no pkgsStatic variant exists. Used by tmux's darwin
-        # closure: pkgsStatic.tmux itself fails to link (configure.ac passes
-        # `-static` → libSystem probe fails), so keep regular tmux but static its
-        # deps. Preferring pkgsStatic over postFixup-delete dodges the
+        # `dropSharedLibs` when no pkgsStatic variant exists: for a darwin package
+        # whose configure passes `-static` (libSystem link probe fails), keep the
+        # regular build but static its deps. No package uses it today (tmux's
+        # darwin build is pkgsStatic on the engine). Preferring pkgsStatic over
+        # postFixup-delete dodges the
         # dyld-at-build-time pitfall (ncurses' tic links libncursesw.dylib and runs
         # at build time).
         withDepsSharedPruned = pkgs: drv:
@@ -5461,7 +5462,7 @@ CBODY
         # lookup when the nixpkgs attribute differs (nixpkgs `links2` → we ship
         # `links`). `binName` overrides when bin name ≠ name. `nativeBuild = false`
         # → windows-only. `linuxOnly = true` → suppresses every darwin attr,
-        # for Linux-kernel-only tools (kmod, util-linux, shadow, procps-ng).
+        # for Linux-kernel-only tools (kmod, util-linux, shadow, psmisc).
         mkStandaloneFlake = args@
           { self
           , name
@@ -6637,7 +6638,7 @@ CBODY
             # `linuxOnly` drops every Darwin attr from `packages.<sys>` so the
             # auto-discovered CI matrix skips darwin runners. For tools whose
             # nixpkgs `meta.platforms` excludes darwin (kmod, util-linux, shadow,
-            # procps-ng — Linux-only kernel APIs).
+            # psmisc — Linux-only kernel APIs).
             wantsNative = system: nativeBuild && !(linuxOnly && isDarwinSys system);
             # A cross artifact. The nixpkgs set is `sharedCrossPkgs.<attr>` when a
             # catalog mega prebuilt it (one fixpoint shared across the fold), else
@@ -7200,8 +7201,8 @@ CBODY
       # mkStandaloneFlake/mingwStaticCross). Fix files use both nixpkgs.lib and
       # our helpers, fused into one `lib` so they write `lib.X` uniformly.
       # `nativeFixes` is re-exposed inside that lib (and to consumer `build`
-      # closures via `unpins-lib.lib.nativeFixes.<dep>`, e.g. tmux reusing
-      # `lib.nativeFixes.libevent`). Safe under laziness — cross-fix references
+      # closures via `unpins-lib.lib.nativeFixes.<dep>`, e.g. avif reusing
+      # `lib.nativeFixes.dav1d`). Safe under laziness — cross-fix references
       # resolve only when the consumer calls with `pkgs`.
       fixLibBase = nixpkgs.lib // lib;
       # A native-overlay file is EITHER a bare `pkgs: drv` fix (applied by name —

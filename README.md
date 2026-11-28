@@ -73,7 +73,7 @@ mkStandaloneFlake {
 | `mingwStaticCross pkgs`            | `pkgs.pkgsCross.mingwW64` with a static-libs stdenv adapter + overlay fixes.     |
 | `mingwStaticBinary { pkg, ... }`   | Finalize a mingw binary: `LDFLAGS=-all-static`, strip, thread `staticDeps`.      |
 | `dropSharedLibs drv`               | postFixup that strips `.so`/`.dylib`/`.la`/`.dll`/`.dll.a`. No-op on `isStatic`. |
-| `withDepsSharedPruned pkgs drv`    | Rebuild `drv` with deps wrapped in `dropSharedLibs`. Darwin tmux fallback.       |
+| `withDepsSharedPruned pkgs drv`    | Rebuild `drv` with deps wrapped in `dropSharedLibs`. No current user.            |
 | `packageWithMan pkgs name drv`     | `symlinkJoin` of `drv.bin` + `drv.man`, strips the binary, keeps `passthru`.     |
 | `strippedOrJoined pkgs name drv`   | Single `result` for both single- and multi-output drvs (strip vs join).          |
 | `nativeSystems`                    | `[ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]`.           |
