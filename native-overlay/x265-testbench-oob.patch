@@ -1,0 +1,49 @@
+x265: give the deblocking benchmarks the margin the correctness checks use.
+
+The pelFilterLumaStrong/pelFilterChroma kernels write the four lines ABOVE
+the pointer they are handed. The correctness checks pass `+ 4 * offset`, so
+the writes land inside the buffer, but the four REPORT_SPEEDUP calls pass
+`pbuf1` raw and scribble 256 bytes in front of it. Open upstream since 2020
+(x265_git #531), and harmless only while the linker leaves that space dead.
+Statically linked against musl it is not: `pbuf1` follows musl's stdio
+globals, the run overwrites `__stdout_used`, and the finished TestBench
+segfaults in `__stdio_exit`.
+
+--- a/test/pixelharness.cpp
++++ b/test/pixelharness.cpp
+@@ -3750,7 +3750,7 @@
+         int32_t tcP = (rand() % PIXEL_MAX) - 1;
+         int32_t tcQ = (rand() % PIXEL_MAX) - 1;
+         HEADER0("pelFilterLumaStrong_Vertical");
+-        REPORT_SPEEDUP(opt.pelFilterLumaStrong[0], ref.pelFilterLumaStrong[0], pbuf1, STRIDE, 1, tcP, tcQ);
++        REPORT_SPEEDUP(opt.pelFilterLumaStrong[0], ref.pelFilterLumaStrong[0], pbuf1 + 4, STRIDE, 1, tcP, tcQ);
+     }
+ 
+     if (opt.pelFilterLumaStrong[1])
+@@ -3758,7 +3758,7 @@
+         int32_t tcP = (rand() % PIXEL_MAX) - 1;
+         int32_t tcQ = (rand() % PIXEL_MAX) - 1;
+         HEADER0("pelFilterLumaStrong_Horizontal");
+-        REPORT_SPEEDUP(opt.pelFilterLumaStrong[1], ref.pelFilterLumaStrong[1], pbuf1, 1, STRIDE, tcP, tcQ);
++        REPORT_SPEEDUP(opt.pelFilterLumaStrong[1], ref.pelFilterLumaStrong[1], pbuf1 + 4 * STRIDE, 1, STRIDE, tcP, tcQ);
+     }
+ 
+     if (opt.pelFilterChroma[0])
+@@ -3767,7 +3767,7 @@
+         int32_t maskP = (rand() % PIXEL_MAX) - 1;
+         int32_t maskQ = (rand() % PIXEL_MAX) - 1;
+         HEADER0("pelFilterChroma_Vertical");
+-        REPORT_SPEEDUP(opt.pelFilterChroma[0], ref.pelFilterChroma[0], pbuf1, STRIDE, 1, tc, maskP, maskQ);
++        REPORT_SPEEDUP(opt.pelFilterChroma[0], ref.pelFilterChroma[0], pbuf1 + 4, STRIDE, 1, tc, maskP, maskQ);
+     }
+ 
+     if (opt.pelFilterChroma[1])
+@@ -3776,7 +3776,7 @@
+         int32_t maskP = (rand() % PIXEL_MAX) - 1;
+         int32_t maskQ = (rand() % PIXEL_MAX) - 1;
+         HEADER0("pelFilterChroma_Horizontal");
+-        REPORT_SPEEDUP(opt.pelFilterChroma[1], ref.pelFilterChroma[1], pbuf1, 1, STRIDE, tc, maskP, maskQ);
++        REPORT_SPEEDUP(opt.pelFilterChroma[1], ref.pelFilterChroma[1], pbuf1 + 4 * STRIDE, 1, STRIDE, tc, maskP, maskQ);
+     }
+ 
+     for (int k = 0; k < NUM_INTEGRAL_SIZE; k++)

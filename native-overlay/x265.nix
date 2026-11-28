@@ -8,11 +8,10 @@
 #    different bit-depth namespace: `api.cpp.o`, `analysis.cpp.o`, …), and the
 #    engine's `llvm-ar -M ADDLIB` DEDUPLICATES same-named members (GNU ar keeps
 #    duplicates) — dropping the 10/12-bit `api.cpp.o` and leaving the namespaced
-#    entry points undefined. Extract each archive into its own dir, prefix the
-#    10/12-bit members so nothing collides, then re-archive all objects into one
-#    `libx265.a`. Works under both llvm-ar and GNU ar. nixpkgs gates
-#    multibitdepth off on aarch64-linux, so guard on the siblings existing rather
-#    than re-deriving the platform predicate.
+#    entry points undefined. Append the 10/12-bit members, each renamed with a
+#    prefix, onto the installed `libx265.a` with `ar rs`. nixpkgs builds
+#    multibitdepth only on 64-bit hosts (`is64bit`), so 32-bit (i686, armv7l)
+#    has no siblings: guard on them existing rather than re-deriving that.
 #
 # 2. Upstream `postInstall` `rm -f $out/lib/*.a` is fatal for pkgsStatic. Clear.
 #
@@ -35,7 +34,8 @@
 #    harmless only for as long as the linker happens to leave that space dead.
 #    Here it no longer is: `pbuf1` now follows musl's stdio globals, the run
 #    overwrites `__stdout_used`, and the already-finished TestBench segfaults
-#    in `__stdio_exit`.
+#    in `__stdio_exit`. x265-testbench-oob.patch gives the four calls the
+#    margin the correctness checks use.
 #
 # 6. NUMA. nixpkgs turns `numaSupport` on for Linux x86/aarch64 but lists
 #    `numactl` in nativeBuildInputs, so a static or cross build only sees the
@@ -68,16 +68,8 @@ let
 in
 pkgs.x265.overrideAttrs (oa: {
   buildInputs = (oa.buildInputs or [ ]) ++ lib.optional withNuma pkgs.numactl;
-  patches = (oa.patches or [ ]) ++ lib.optional withNuma ./x265-numa-fallback.patch;
-  # Fix #5: give the four benchmark calls the same margin the correctness
-  # checks already use.
-  postPatch = (oa.postPatch or "") + ''
-    substituteInPlace test/pixelharness.cpp \
-      --replace-fail 'ref.pelFilterLumaStrong[0], pbuf1, STRIDE, 1,' 'ref.pelFilterLumaStrong[0], pbuf1 + 4, STRIDE, 1,' \
-      --replace-fail 'ref.pelFilterLumaStrong[1], pbuf1, 1, STRIDE,' 'ref.pelFilterLumaStrong[1], pbuf1 + 4 * STRIDE, 1, STRIDE,' \
-      --replace-fail 'ref.pelFilterChroma[0], pbuf1, STRIDE, 1,' 'ref.pelFilterChroma[0], pbuf1 + 4, STRIDE, 1,' \
-      --replace-fail 'ref.pelFilterChroma[1], pbuf1, 1, STRIDE,' 'ref.pelFilterChroma[1], pbuf1 + 4 * STRIDE, 1, STRIDE,'
-  '';
+  patches = (oa.patches or [ ]) ++ [ ./x265-testbench-oob.patch ]  # fix #5
+    ++ lib.optional withNuma ./x265-numa-fallback.patch;
 
   # Merge in postInstall, NOT postBuild: the installPhase's `make install`
   # re-links libx265.a from the 8-bit objects only, overwriting anything a
@@ -124,7 +116,7 @@ pkgs.x265.overrideAttrs (oa: {
       fi
       rm -rf x265-merge x265-armap.txt
     else
-      echo "multibitdepth siblings absent (aarch64-linux); skipping merge"
+      echo "multibitdepth siblings absent (32-bit host); skipping merge"
     fi
   '';
   postFixup = (oa.postFixup or "") + ''
