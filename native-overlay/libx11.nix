@@ -8,7 +8,7 @@
 # without -undef. I don't know what to do.`
 #
 # RAWCPP only preprocesses X11's host-independent locale/compose text at build
-# time, so the build machine's gcc cpp (which honors `-undef`) produces the same
+# time, so the build machine's cpp (gcc's honors `-undef`) produces the same
 # data, and libX11 links in as the same static `.a`. Point at
 # `buildPackages.stdenv.cc`, the cached native gcc wrapper — NOT `buildPackages.gcc`,
 # whose `.gcc` attr builds a musl-target gcc from source.
@@ -19,12 +19,11 @@
 # it moved here: ddcutil, fastfetch, gvim, poppler-utils, sox, vorbis-tools,
 # xvfb, xvnc.
 #
-# `autoWire = "musl"`, not "static": on darwin `buildPackages.stdenv.cc` is
-# clang, which has the same `-undef` behaviour the probe trips over, so the
-# redirect would buy nothing there.
+# On darwin too (`autoWire = "static"`): the engine's darwin cpp fails the same
+# way on stdin, while the build clang reads it and doesn't predefine `unix`.
 { lib }:
 {
-  autoWire = "musl";
+  autoWire = "static";
   apply = pkgs: pkgs.libx11.overrideAttrs (_: {
     RAWCPP = "${pkgs.buildPackages.stdenv.cc}/bin/cpp";
   });
