@@ -2044,6 +2044,7 @@ EOF
         unpinUnzip = pkgs: pkgs.pkgsStatic.unzip.overrideAttrs (o: {
           patches = (o.patches or [ ]) ++ [ ./unzip/configure-c-crc.patch ];
         });
+        unpinUnzipWindows = import ./unzip/mingw.nix;
 
         # Canonical libarchive for the catalog: ONE derivation shared by every
         # unpin that links libarchive (tar ships bsdtar over it; e2fsprogs uses
