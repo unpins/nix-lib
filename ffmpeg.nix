@@ -628,7 +628,11 @@ rec {
         patches = (o.patches or [ ]) ++ [ ./${o.pname}-static-only.patch ];
         env = (o.env or { }) // {
           NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "")
-            + " -Wno-error=shift-negative-value -Wno-error=unused-command-line-argument";
+            + " -Wno-error=shift-negative-value -Wno-error=unused-command-line-argument"
+            # openapv, from the same codebase, defines it too: duplicate symbol
+            # in the static link.
+            + prev.lib.optionalString (o.pname == "xeve" && prev.stdenv.hostPlatform.isAarch64)
+              " -Dsad_16b_neon_8x2n=xeve_sad_16b_neon_8x2n";
         };
         postFixup = (o.postFixup or "") + ''
           mv $lib/lib/${o.pname}/lib${o.pname}.a $lib/lib/ && rmdir $lib/lib/${o.pname}
