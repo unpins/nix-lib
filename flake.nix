@@ -2038,6 +2038,13 @@ EOF
             passthru = (o.passthru or { }) // { unpinAppleIconvNames = true; };
           });
 
+        # Info-ZIP unzip as the engine folds it: the unzip package, and zip's
+        # `-T`, which carries it as a hidden program (multicall.hiddenModules).
+        # The patch keeps the i386 CRC asm out (see its header).
+        unpinUnzip = pkgs: pkgs.pkgsStatic.unzip.overrideAttrs (o: {
+          patches = (o.patches or [ ]) ++ [ ./unzip/configure-c-crc.patch ];
+        });
+
         # Canonical libarchive for the catalog: ONE derivation shared by every
         # unpin that links libarchive (tar ships bsdtar over it; e2fsprogs uses
         # it for `mke2fs -d <archive>`). Because both consumers link this exact
