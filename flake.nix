@@ -5741,7 +5741,7 @@ CBODY
               program        = [ "name" "linkName" "objs" "aliases" "buildDir"
                                  "noHelp" "noMan" "supportedTarget" ];
               alias          = [ "name" "noMan" "supportedTarget" ];
-              hiddenModule   = [ "package" "build" "programs" "requires" ];
+              hiddenModule   = [ "package" "build" "windowsBuild" "programs" "requires" ];
               runtimeEmbed   = [ "native" "windows" ];
               smokeWindowsGui = [ "files" "args" "outFile" "pattern" ];
             };
@@ -6138,7 +6138,8 @@ CBODY
                 # package's own code calls one by its entry symbol
                 # (lib.multicallEntrySym { name = package; program; }) — diff -l
                 # runs coreutils' pr this way instead of an external `pr`.
-                # `build` is resolved in the engine scope, like `build` itself.
+                # `build` is resolved in the engine scope, like `build` itself;
+                # an optional `windowsBuild` is the .exe's (windowsHiddenManifests).
                 hiddenManifests = nixpkgs.lib.optionals wantModule (map
                   (h:
                     let
@@ -6640,6 +6641,37 @@ CBODY
                   ++ map (al: { name = al; inherit entry; }) (multicallCosmo.aliases or [ ]);
                 requires = { cxx = false; } // (multicallCosmo.requires or { });
               };
+            # hiddenModules on the .exe: an entry's `windowsBuild` (called like
+            # the flake's own windowsBuild), folded as the windows module is. An
+            # entry without one is not on Windows.
+            windowsHiddenManifests = nixpkgs.lib.optionals wantWindowsModuleHook (map
+              (h:
+                let
+                  drv = dropSharedLibs (applyOptSsp (multicallModuleHookLTO
+                    {
+                      package = h.package;
+                      programs = supportedOn windowsPkgs.pkgsCross.mingwW64.stdenv.hostPlatform h.programs;
+                      llvm = "${unpinToolchain windowsPkgs.stdenv.buildPlatform.system}/bin/llvm";
+                      stripDllexport = true;
+                      wholeArchiveObjs = true;
+                      coffObjs = true;
+                    }
+                    (h.windowsBuild windowsEnginePkgs)));
+                in
+                {
+                  package = h.package;
+                  moduleFormat = "bitcode";
+                  moduleArchive = "${drv.module}/lib/module.bc";
+                  nativeArchive = "${drv.module}/lib/module_native.a";
+                  linksDir = "${drv.module}/links";
+                  depArchives = [ ];
+                  depInputDirs = multicallExternalDepDirs drv;
+                  applets = [ ];
+                  requires = { cxx = false; group = true; } // (h.requires or { });
+                  manRoot = null;
+                })
+              (builtins.filter (h: h ? windowsBuild)
+                (inScope windowsEnginePkgs (if multicall == null then [ ] else multicall.hiddenModules or [ ]))));
             windowsMulticallManifest = bitcodeManifest {
               drv = windowsForEmbed;
               programs = windowsPrograms;
@@ -6656,7 +6688,7 @@ CBODY
               # silently skip (or here, wrongly hit) another; the argument has
               # to keep that promise too.
               pkgs = mingwStaticCross windowsEnginePkgs;
-            };
+            } // nixpkgs.lib.optionalAttrs (windowsHiddenManifests != [ ]) { hiddenModules = windowsHiddenManifests; };
             # SELF-FOLD, windows half — symmetric to `selfFold` on the native
             # side. Without it `multicall.windows = true` only EMITTED a module
             # for the catalog mega and shipped the raw cross build, so a
