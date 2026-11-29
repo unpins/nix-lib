@@ -38,8 +38,13 @@ if !engineRust then
     # package gets an iconv (withDarwinIconv). The build platform's, on the
     # build cc's flags only (as withDarwinIconv does), so nothing propagates
     # into the consumer's one-iconv link.
+    # A cross (x86_64 <-> aarch64) also links the `rav1e` program for the
+    # target with `-liconv`: the host's (its static archive is in `dev`), on
+    # the target cc's flags.
     preBuild = (oa.preBuild or "") + ''
       export NIX_LDFLAGS_${bcc.suffixSalt}="''${NIX_LDFLAGS_${bcc.suffixSalt}:-} -L${lib.getLib pkgs.buildPackages.libiconv}/lib"
+    '' + lib.optionalString (pkgs.stdenv.buildPlatform.system != host.system) ''
+      export NIX_LDFLAGS_${cc.suffixSalt}="''${NIX_LDFLAGS_${cc.suffixSalt}:-} -L${lib.getDev pkgs.libiconv}/lib"
     '';
     postBuild = builtins.replaceStrings [ "cargo cbuild " ] [ "cargo cbuild --library-type staticlib " ] oa.postBuild;
     postInstall = builtins.replaceStrings [ "cargo cinstall " ] [ "cargo cinstall --library-type staticlib " ] oa.postInstall + ''
