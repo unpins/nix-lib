@@ -1,0 +1,20 @@
+--- a/lrzip.c
++++ b/lrzip.c
+@@ -1501,6 +1501,7 @@
+ 	control->msgout = stderr;
+ 	control->msgerr = stderr;
+ 	register_outputfile(control, control->msgout);
++	init_mutex(control, &control->control_lock);
+ 	control->flags = FLAG_SHOW_PROGRESS | FLAG_KEEP_FILES | FLAG_THRESHOLD;
+ 	control->suffix = ".lrz";
+ 	control->compression_level = 7;
+--- a/rzip.c
++++ b/rzip.c
+@@ -953,7 +953,6 @@
+ 	struct stat s, s2;
+ 	i64 free_space;
+ 
+-	init_mutex(control, &control->control_lock);
+ 	if (!NO_MD5)
+ 		md5_init_ctx(&control->ctx);
+ 	cksem_init(control, &control->cksumsem);
