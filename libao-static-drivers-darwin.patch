@@ -1,0 +1,33 @@
+--- a/ao.pc.in
++++ b/ao.pc.in
+@@ -11,6 +11,6 @@
+ Requires:
+ Conflicts:
+ Libs: -L${libdir} -lao
+-Libs.private: @LIBS@
++Libs.private: @LIBS@ -framework AudioUnit -framework CoreAudio -framework CoreServices
+ Cflags: -I${includedir}
+ 
+--- a/src/audio_out.c
++++ b/src/audio_out.c
+@@ -84,7 +84,8 @@
+ #ifdef HAVE_WMM
+ extern ao_functions ao_wmm;
+ #endif
+-static ao_functions *static_drivers[] = {
++extern ao_functions ao_macosx; static ao_functions *static_drivers[] = {
++    	&ao_macosx,
+ 	&ao_null, /* Must have at least one static driver! */
+ 	&ao_wav,
+ 	&ao_raw,
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -16,7 +16,7 @@
+ wmm=
+ endif
+ 
+-libao_la_SOURCES = audio_out.c config.c ao_null.c ao_wav.c ao_au.c ao_raw.c ao_aixs.c $(wmm)
++libao_la_SOURCES = audio_out.c config.c ao_null.c ao_wav.c ao_au.c ao_raw.c ao_aixs.c $(wmm) ao_macosx_static.c
+ libao_la_LDFLAGS = @LIBAO_LA_LDFLAGS@ -version-info @LIB_CURRENT@:@LIB_REVISION@:@LIB_AGE@
+ if HAVE_LD_VERSION_SCRIPT
+   libao_la_LDFLAGS += -Wl,--version-script=$(top_srcdir)/src/ao.vers

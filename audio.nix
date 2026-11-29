@@ -35,14 +35,7 @@ let
       "-Ddbus=disabled"
       "-Dglib=disabled"
     ];
-    postPatch = (o.postPatch or "") + ''
-      substituteInPlace src/meson.build \
-        --replace-fail "libpulsecommon = shared_library(" "libpulsecommon = library("
-      substituteInPlace src/pulse/meson.build \
-        --replace-fail "libpulse = shared_library(" "libpulse = library(" \
-        --replace-fail "libpulse_simple = shared_library(" "libpulse_simple = library(" \
-        --replace-fail "libpulse_mainloop_glib = shared_library(" "libpulse_mainloop_glib = library("
-    '';
+    patches = (o.patches or [ ]) ++ [ ./libpulse-static-library.patch ];
   });
 
   # ---- static "pipewire" ALSA plugin, served over the pulse-compat socket ---
@@ -227,25 +220,13 @@ let
         } > src/unpin_alsa_conf.h
         echo "unpins: $(printf '%s\n' "$files" | wc -l) configuration files embedded"
         cp ${alsaBuiltinC} src/unpin_alsa_builtin.h
-        substituteInPlace src/conf.c \
-          --replace-fail '#include <locale.h>' '#include <locale.h>
-        #include "unpin_alsa_builtin.h"' \
-          --replace-fail 'if (!errors && access(fn, R_OK) < 0)' 'if (!errors && unpin_alsa_access(fn, R_OK) < 0)' \
-          --replace-fail 'if (stat64(fn, &st) < 0) {' 'if (unpin_alsa_stat64(fn, &st) < 0) {' \
-          --replace-fail 'if (stat64(lf->name, &st) >= 0) {' 'if (unpin_alsa_stat64(lf->name, &st) >= 0) {'
-        substituteInPlace src/input.c \
-          --replace-fail '#include <unistd.h>' '#include <unistd.h>
-        FILE *_snd_unpin_conf_fopen(const char *path, const char *mode);' \
-          --replace-fail 'FILE *fp = fopen(file, mode);' 'FILE *fp = _snd_unpin_conf_fopen(file, mode);'
-
-        # Make pulse/pipewire build-in pcm types: snd_pcm_open_conf() then leaves
-        # `lib` NULL (no synthesised module name) → snd_dlopen(NULL) → the static
-        # symbol table is consulted, and snd_dlopen() of a `.so` never happens.
-        substituteInPlace src/pcm/pcm.c \
-          --replace-fail \
-            '"adpcm", "alaw", "copy", "dmix",' \
-            '"pulse", "pipewire", "adpcm", "alaw", "copy", "dmix",'
       '';
+      # conf.c/input.c read the configuration through unpin_alsa_builtin.h, and
+      # pcm.c lists pulse/pipewire as built-in pcm types: snd_pcm_open_conf()
+      # then leaves `lib` NULL (no synthesised module name) → snd_dlopen(NULL)
+      # → the static symbol table is consulted, and snd_dlopen() of a `.so`
+      # never happens.
+      patches = (o.patches or [ ]) ++ [ ./alsa-lib-builtin-config.patch ];
       # Compile alsa-plugins' pulse module + the pipewire-alias glue non-PIC and
       # ar them into the just-built static libasound.a. In-tree `include/alsa`
       # is a `.` symlink (configure), so <alsa/...> resolves with -Iinclude.
@@ -256,11 +237,10 @@ let
         [ -n "$arch" ] || { echo "unpins: libasound.a not found"; exit 1; }
         plug=$(mktemp -d)
         tar xf ${alsaPluginsSrc} -C "$plug" --strip-components=1
-        cd "$plug/pulse"
         # Ignore config fields the pulse plugin doesn't know (pipewire's
         # playback_node/capture_node); the trailing return becomes dead code.
-        substituteInPlace pcm_pulse.c \
-          --replace-fail 'SNDERR("Unknown field %s", id);' 'continue;'
+        patch -d "$plug" -p1 < ${./alsa-plugins-pulse-unknown-field.patch}
+        cd "$plug/pulse"
         cp ${glueC} pcm_pipewire_glue.c
         for f in pcm_pulse.c pulse.c pcm_pipewire_glue.c; do
           echo "unpins: CC $f"
@@ -321,23 +301,16 @@ let
   wrapFiles = lib.concatMapStringsSep "\n"
     (d: "cp ${mkWrap d.name d.syms} src/ao_${d.name}_static.c")
     drivers;
-  wrapSourceList = lib.concatMapStringsSep " " (d: "ao_${d.name}_static.c") drivers;
-  externLine = lib.concatMapStrings (d: "extern ao_functions ao_${d.name}; ") drivers;
-  arrayEntries = lib.concatMapStrings (d: "\n    \t&ao_${d.name},") drivers;
 
   # ao.pc additions so a static consumer (sox/vorbis-tools' configure → pkg-config)
   # resolves the backend closure. Linux: Requires.private chains libpulse/alsa.
   # Darwin: the CoreAudio frameworks ride in Libs.private.
-  pcEdit =
-    if isDarwin then ''
-      substituteInPlace ao.pc.in \
-        --replace-fail "Libs.private: @LIBS@" \
-          "Libs.private: @LIBS@ -framework AudioUnit -framework CoreAudio -framework CoreServices"
-    '' else ''
-      substituteInPlace ao.pc.in \
-        --replace-fail "Conflicts:" "Requires.private: libpulse-simple libpulse alsa
-      Conflicts:"
-    '';
+  # The per-platform patch registers `drivers` (Makefile.am sources and
+  # audio_out.c's static_drivers[]) and writes these ao.pc additions; it
+  # spells the same names as the list above.
+  driversPatch =
+    if isDarwin then ./libao-static-drivers-darwin.patch
+    else ./libao-static-drivers-linux.patch;
 
   extraConfigure = lib.optionals (!isDarwin) [ "--enable-pulse" ];
   # On Linux, ao.pc's Requires.private needs libpulse/alsa .pc reachable in the
@@ -388,17 +361,6 @@ in
         'void *const _ao_unpin_force_pipewire = (void *)&_snd_pcm_pipewire_open;' \
         >> src/ao_alsa_static.c
     ''}
-
-    substituteInPlace src/Makefile.am \
-      --replace-fail \
-        "libao_la_SOURCES = audio_out.c config.c ao_null.c ao_wav.c ao_au.c ao_raw.c ao_aixs.c \$(wmm)" \
-        "libao_la_SOURCES = audio_out.c config.c ao_null.c ao_wav.c ao_au.c ao_raw.c ao_aixs.c \$(wmm) ${wrapSourceList}"
-
-    substituteInPlace src/audio_out.c \
-      --replace-fail \
-        "static ao_functions *static_drivers[] = {" \
-        "${externLine}static ao_functions *static_drivers[] = {${arrayEntries}"
-
-    ${pcEdit}
   '';
+  patches = (o.patches or [ ]) ++ [ driversPatch ];
 })

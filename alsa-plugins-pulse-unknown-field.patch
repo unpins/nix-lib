@@ -1,0 +1,11 @@
+--- a/pulse/pcm_pulse.c
++++ b/pulse/pcm_pulse.c
+@@ -1106,7 +1106,7 @@
+ 			}
+ 			continue;
+ 		}
+-		SNDERR("Unknown field %s", id);
++		continue;
+ 		return -EINVAL;
+ 	}
+ 

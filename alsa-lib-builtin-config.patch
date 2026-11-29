@@ -1,0 +1,61 @@
+--- a/src/conf.c
++++ b/src/conf.c
+@@ -431,6 +431,7 @@
+ #include <sys/stat.h>
+ #include <dirent.h>
+ #include <locale.h>
++#include "unpin_alsa_builtin.h"
+ #ifdef HAVE_LIBPTHREAD
+ #include <pthread.h>
+ #endif
+@@ -4139,9 +4140,9 @@
+ 	struct dirent64 **namelist;
+ 	int err, n;
+ 
+-	if (!errors && access(fn, R_OK) < 0)
++	if (!errors && unpin_alsa_access(fn, R_OK) < 0)
+ 		return 1;
+-	if (stat64(fn, &st) < 0) {
++	if (unpin_alsa_stat64(fn, &st) < 0) {
+ 		snd_error(CORE, "cannot stat file/directory %s", fn);
+ 		return 1;
+ 	}
+@@ -4568,7 +4569,7 @@
+ 
+ _nextf:
+ 		lf = &local->finfo[k];
+-		if (stat64(lf->name, &st) >= 0) {
++		if (unpin_alsa_stat64(lf->name, &st) >= 0) {
+ 			lf->dev = st.st_dev;
+ 			lf->ino = st.st_ino;
+ 			lf->mtime = st.st_mtime;
+--- a/src/input.c
++++ b/src/input.c
+@@ -32,6 +32,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
++FILE *_snd_unpin_conf_fopen(const char *path, const char *mode);
+ 
+ #ifndef DOC_HIDDEN
+ 
+@@ -209,7 +210,7 @@
+ int snd_input_stdio_open(snd_input_t **inputp, const char *file, const char *mode)
+ {
+ 	int err;
+-	FILE *fp = fopen(file, mode);
++	FILE *fp = _snd_unpin_conf_fopen(file, mode);
+ 	if (!fp) {
+ 		//SYSERR("fopen");
+ 		return -errno;
+--- a/src/pcm/pcm.c
++++ b/src/pcm/pcm.c
+@@ -2553,7 +2553,7 @@
+ }
+ 
+ static const char *const build_in_pcms[] = {
+-	"adpcm", "alaw", "copy", "dmix", "file", "hooks", "hw", "ladspa", "lfloat",
++	"pulse", "pipewire", "adpcm", "alaw", "copy", "dmix", "file", "hooks", "hw", "ladspa", "lfloat",
+ 	"linear", "meter", "mulaw", "multi", "null", "empty", "plug", "rate", "route", "share",
+ 	"shm", "dsnoop", "dshare", "asym", "iec958", "softvol", "mmap_emul",
+ 	NULL
