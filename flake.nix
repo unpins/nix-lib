@@ -2050,10 +2050,11 @@ EOF
         #   * --without-openssl always: nixpkgs keeps openssl an unconditional
         #     buildInput AND names it in preFixup, so under the engine cc OpenSSL
         #     would build with -flto (tens of minutes/arch) for a lib nothing
-        #     links — filter it out and replace nixpkgs' preFixup. lzo goes too:
-        #     libarchive's --with-lzo2 is opt-in and nixpkgs doesn't pass it, so
-        #     the input is never linked. libarchive's crypto (encrypted ZIP/7z, mtree digests) instead
-        #     comes from **mbedtls on linux** (~500 KB, not OpenSSL 3.x's ~4 MB).
+        #     links — filter it out and replace nixpkgs' preFixup. libarchive's
+        #     crypto (encrypted ZIP/7z, mtree digests) instead comes from
+        #     **mbedtls on linux** (~500 KB, not OpenSSL 3.x's ~4 MB).
+        #   * lz4 and lzo linked (--with-lzo2 is opt-in; nixpkgs passes neither):
+        #     otherwise `--lz4`/`--lzop` fork an external program.
         #   * The crypto backend does NOT force itself on every consumer, because
         #     `archive_read_support_format_all()` is explicit calls (not ctors) and
         #     only the zip/7z/mtree/xar handlers reference the digest/cryptor layer.
@@ -2093,7 +2094,7 @@ EOF
             doCheck = false;
             buildInputs = unused (oa.buildInputs or [ ])
               ++ nixpkgs.lib.optional isDarwin (withUtf8Mac static.libiconvReal);
-            # mbedtls is PROPAGATED (not a plain buildInput) so every consumer's
+            # mbedtls, lz4 and lzo are PROPAGATED (not plain buildInputs) so every consumer's
             # link environment carries its -L: e2fsprogs' configure copies
             # libarchive's `-lmbedcrypto` into its own Makefiles (it doesn't read
             # the .la via libtool at link), so the search path must reach it that
@@ -2101,8 +2102,9 @@ EOF
             # depInputDirs, so the mega has it available — tar's applet references
             # it (pulled), e2fsprogs' format_tar-only applet does not (left out).
             propagatedBuildInputs = unused (oa.propagatedBuildInputs or [ ])
+              ++ [ static.lz4 static.lzo ]
               ++ nixpkgs.lib.optional isLinux static.mbedtls;
-            configureFlags = (oa.configureFlags or [ ]) ++ [ "--without-openssl" ]
+            configureFlags = (oa.configureFlags or [ ]) ++ [ "--without-openssl" "--with-lzo2" ]
               ++ [ (if isLinux then "--with-mbedtls" else "--without-mbedtls") ];
             # libtool records libarchive's optional deps in the installed .la's
             # dependency_libs as bare `-l` flags with no `-L`; a consumer that
@@ -2112,10 +2114,10 @@ EOF
             # self-contained for every consumer. mbedcrypto only on linux (the
             # only place --with-mbedtls added it; gating the interpolation keeps
             # darwin from realising pkgsStatic.mbedtls, which doesn't build there).
-            preFixup = nixpkgs.lib.optionalString isLinux ''
-              sed -i $lib/lib/libarchive.la \
-                -e 's|-lmbedcrypto|-L${nixpkgs.lib.getLib static.mbedtls}/lib -lmbedcrypto|'
-            '';
+            preFixup =
+              let fix = l: d: "-e 's|-l${l}|-L${nixpkgs.lib.getLib d}/lib -l${l}|'";
+              in "sed -i $lib/lib/libarchive.la ${fix "lz4" static.lz4} ${fix "lzo2" static.lzo}"
+                + nixpkgs.lib.optionalString isLinux " ${fix "mbedcrypto" static.mbedtls}";
           } // nixpkgs.lib.optionalAttrs isDarwin {
             preConfigure = (oa.preConfigure or "") + ''
               configureFlagsArray+=("--disable-shared")
