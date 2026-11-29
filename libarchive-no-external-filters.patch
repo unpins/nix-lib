@@ -1,6 +1,6 @@
 --- a/libarchive/archive_read_support_filter_program.c
 +++ b/libarchive/archive_read_support_filter_program.c
-@@ -389,9 +389,23 @@
+@@ -389,9 +389,24 @@
  	.close = program_filter_close,
  };
  
@@ -10,9 +10,10 @@
  __archive_read_program(struct archive_read_filter *f, const char *cmd)
  {
 +	if (!__unpin_filter_builtin(cmd)) {
++		char name[32];
 +		archive_set_error(&f->archive->archive, ARCHIVE_ERRNO_MISC,
-+		    "%.*s decompression is not supported by this build",
-+		    (int)__unpin_filter_namelen(cmd), cmd);
++		    "%s decompression is not supported by this build",
++		    __unpin_filter_name(cmd, name, sizeof(name)));
 +		return (ARCHIVE_FATAL);
 +	}
 +	return (read_program_run(f, cmd));
@@ -24,7 +25,7 @@
  	struct program *program;
  	static const size_t out_buf_len = 65536;
  	char *out_buf;
-@@ -448,7 +462,7 @@
+@@ -448,7 +463,7 @@
  	int r;
  
  	bidder_state = (struct program_bidder *)f->bidder->data;
@@ -51,14 +52,15 @@
  	/* Make up a description string. */
  	if (archive_string_ensure(&program->description,
  	    strlen(prefix) + strlen(cmd) + 1) == NULL)
-@@ -207,6 +209,13 @@
+@@ -207,6 +209,14 @@
  {
  	int ret;
  
 +	if (!data->unpin_named && !__unpin_filter_builtin(cmd)) {
++		char name[32];
 +		archive_set_error(f->archive, ARCHIVE_ERRNO_MISC,
-+		    "%.*s compression is not supported by this build",
-+		    (int)__unpin_filter_namelen(cmd), cmd);
++		    "%s compression is not supported by this build",
++		    __unpin_filter_name(cmd, name, sizeof(name)));
 +		return (ARCHIVE_FATAL);
 +	}
 +
@@ -67,7 +69,7 @@
  		data->child_buf_avail = 0;
 --- a/libarchive/filter_fork.h
 +++ b/libarchive/filter_fork.h
-@@ -41,4 +41,31 @@
+@@ -41,4 +41,34 @@
  void
  __archive_check_child(int in, int out);
  
@@ -89,13 +91,16 @@
 +#endif
 +}
 +
-+static inline size_t
-+__unpin_filter_namelen(const char *cmd)
++/* The program's name, for the message (archive_set_error knows no %.*s). */
++static inline const char *
++__unpin_filter_name(const char *cmd, char *buf, size_t size)
 +{
 +	size_t n = 0;
-+	while (cmd[n] != '\0' && cmd[n] != ' ')
++	while (cmd[n] != '\0' && cmd[n] != ' ' && n + 1 < size)
 +		n++;
-+	return (n);
++	memcpy(buf, cmd, n);
++	buf[n] = '\0';
++	return (buf);
 +}
 +
  #endif

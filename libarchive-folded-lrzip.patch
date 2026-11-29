@@ -12,26 +12,25 @@
 +extern int optreset;
 +
 +/* unpins: a binary that carries lrzip as a hidden program defines this entry
-+   strongly, and the link takes it over this weak default -- which runs the
-+   external program, as upstream does.  */
++   strongly, and the link takes it over this weak default, which runs no
++   external program (libarchive-no-external-filters.patch).  */
 +__attribute__((weak)) int
 +unpin__lrzip__lrzip_main(int argc, char **argv, char **envp)
 +{
-+	(void)argc; (void)envp;
-+	execvp(argv[0], argv);
++	(void)argc; (void)argv; (void)envp;
++	fputs("lrzip is not supported by this build\n", stderr);
 +	return 254;
 +}
 +
  int
  __archive_create_child(const char *cmd, int *child_stdin, int *child_stdout,
  		pid_t *out_child)
-@@ -113,6 +131,41 @@
+@@ -113,6 +131,40 @@
  		stdout_pipe[1] = tmp;
  	}
  
-+	/* lrzip runs in a forked child: through its entry above, or the
-+	   weak default's execvp.  Not vfork, not posix_spawn: the child runs
-+	   code of this binary.  */
++	/* lrzip runs in a forked child, through its entry above.  Not
++	   vfork, not posix_spawn: the child runs code of this binary.  */
 +	if (strcmp(cmdline->path, "lrzip") == 0) {
 +		fflush(NULL);
 +		child = fork();
@@ -67,7 +66,7 @@
  #if HAVE_POSIX_SPAWNP
  
  	r = posix_spawnattr_init(&attr);
-@@ -196,6 +249,7 @@
+@@ -196,6 +248,7 @@
  	}
  #endif /* HAVE_POSIX_SPAWNP */
  

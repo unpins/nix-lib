@@ -2046,6 +2046,11 @@ EOF
         });
         unpinUnzipWindows = import ./unzip/mingw.nix;
 
+        # libarchive patch: a filter whose library is not linked fails with
+        # "not supported by this build" instead of running an external program
+        # (`gzip -d`, `grzip`, ...). A program the caller names still runs.
+        unpinLibarchiveNoExternal = ./libarchive-no-external-filters.patch;
+
         # Canonical libarchive for the catalog: ONE derivation shared by every
         # unpin that links libarchive (tar ships bsdtar over it; e2fsprogs uses
         # it for `mke2fs -d <archive>`). Because both consumers link this exact
@@ -2102,8 +2107,16 @@ EOF
             doCheck = false;
             # lrzip has no library: a consumer folds it as a hidden program
             # (multicall.hiddenModules, package "lrzip"), whose entry the
-            # patch calls in the forked child; elsewhere it execs lrzip.
-            patches = (oa.patches or [ ]) ++ [ ./libarchive-folded-lrzip.patch ];
+            # patch calls in the forked child. No filter runs an external
+            # program in its library's place (grzip has none): that patch is
+            # unpinLibarchiveNoExternal, also for libarchives built elsewhere.
+            patches = (oa.patches or [ ]) ++ [
+              ./libarchive-folded-lrzip.patch
+              unpinLibarchiveNoExternal
+            ];
+            env = (oa.env or { }) // {
+              NIX_CFLAGS_COMPILE = toString [ (oa.env.NIX_CFLAGS_COMPILE or "") "-DUNPIN_LRZIP_BUILTIN" ];
+            };
             buildInputs = unused (oa.buildInputs or [ ])
               ++ nixpkgs.lib.optional isDarwin (withUtf8Mac static.libiconvReal);
             # mbedtls, lz4 and lzo are PROPAGATED (not plain buildInputs) so every consumer's
