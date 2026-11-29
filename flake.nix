@@ -4271,7 +4271,12 @@ CBODY
         # sysroot is seeded. Applet-name collisions across packages are a HARD
         # error — pass `nameOverrides = { old = new; }`. cppRenameMulticall is the
         # single-package fold; this is the cross-package one. See docs/multicall.md.
-        mkMegaMulticall =
+        # A module's `hiddenModules` (see mkStandaloneFlake `multicall`) ride
+        # along with it: folded, never dispatched.
+        mkMegaMulticall = args: mkMegaMulticallFlat (args // {
+          modules = nixpkgs.lib.concatMap (m: [ m ] ++ (m.hiddenModules or [ ])) args.modules;
+        });
+        mkMegaMulticallFlat =
           { pkgs
           , name ? "unpinbox"
           , modules                  # [ multicallModule manifest, … ]
@@ -5701,7 +5706,7 @@ CBODY
             knownOpts = {
               optimize       = [ "lto" "opt" "ssp" "gc" ];
               multicall      = [ "programs" "darwinPrograms" "defaultProgram" "module"
-                                 "depArchives" "internalArchives" "keepAutoArchives"
+                                 "depArchives" "internalArchives" "keepAutoArchives" "hiddenModules"
                                  "inferLinkInputs" "foldSharedArchives"
                                  "removeReferences" "requires" "runtimeDataRoot"
                                  "windows" "windowsTable" ];
@@ -5711,6 +5716,7 @@ CBODY
               program        = [ "name" "linkName" "objs" "aliases" "buildDir"
                                  "noHelp" "noMan" "supportedTarget" ];
               alias          = [ "name" "noMan" "supportedTarget" ];
+              hiddenModule   = [ "package" "build" "programs" "requires" ];
               runtimeEmbed   = [ "native" "windows" ];
               smokeWindowsGui = [ "files" "args" "outFile" "pattern" ];
             };
@@ -6101,6 +6107,44 @@ CBODY
                     })
                   else withDarwinIconv pkgs drv;
                 core = darwinIconvFixed (dropSharedLibs (filterEnableStaticOnDarwin (applyOptSsp rawHooked)));
+                # `multicall.hiddenModules = pkgs: [ { package; build; programs; } ]`:
+                # programs of ANOTHER package's build, folded into this binary
+                # with no dispatcher row, no man page and no announced name. The
+                # package's own code calls one by its entry symbol
+                # (lib.multicallEntrySym { name = package; program; }) — diff -l
+                # runs coreutils' pr this way instead of an external `pr`.
+                # `build` is resolved in the engine scope, like `build` itself.
+                hiddenManifests = nixpkgs.lib.optionals wantModule (map
+                  (h:
+                    let
+                      bad = nixpkgs.lib.subtractLists knownOpts.hiddenModule (builtins.attrNames h);
+                      progs = supportedOn pkgs.stdenv.hostPlatform h.programs;
+                      drv = darwinIconvFixed (dropSharedLibs (filterEnableStaticOnDarwin (applyOptSsp
+                        (multicallModuleHookLTO
+                          {
+                            package = h.package;
+                            programs = progs;
+                            machoAsm = pkgs.stdenv.hostPlatform.isDarwin or false;
+                            llvm = "${tc pkgs.stdenv.buildPlatform.system}/bin/llvm";
+                          }
+                          h.build))));
+                    in
+                    if bad != [ ] then throw ''
+                      ${name}: multicall.hiddenModules["${h.package or "?"}"]: unknown key(s) ${builtins.concatStringsSep ", " bad} — known: ${builtins.concatStringsSep ", " knownOpts.hiddenModule}
+                    ''
+                    else {
+                      package = h.package;
+                      moduleFormat = "bitcode";
+                      moduleArchive = "${drv.module}/lib/module.bc";
+                      nativeArchive = "${drv.module}/lib/module_native.a";
+                      linksDir = "${drv.module}/links";
+                      depArchives = [ ];
+                      depInputDirs = multicallExternalDepDirs drv;
+                      applets = [ ];
+                      requires = { cxx = false; group = true; } // (h.requires or { });
+                      manRoot = null;
+                    })
+                  (inScope engPkgs (if multicall == null then [ ] else multicall.hiddenModules or [ ])));
                 # DNS fallback linux-only for now; the Rust tools opt into
                 # darwin/windows via withDnsFallback directly. The archive comes
                 # from the engine scope, so the compiler that built the binary
@@ -6222,7 +6266,7 @@ CBODY
                   # The ENGINE scope, not the base one — the windows half below
                   # already passes `windowsEnginePkgs`; this is its native twin.
                   pkgs = engPkgs;
-                };
+                } // nixpkgs.lib.optionalAttrs (hiddenManifests != [ ]) { hiddenModules = hiddenManifests; };
               in
               if wantModule then result // { multicallModule = multicallManifest; } else result;
 
