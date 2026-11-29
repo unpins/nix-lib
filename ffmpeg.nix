@@ -749,6 +749,13 @@ rec {
         });
       davs2 = noAsm32 (crossStrings prev.davs2);
       xavs2 = noAsm32 (crossStrings prev.xavs2);
+      # Its Makefile installs libxavs.dylib even in a static build, and a
+      # `-lxavs` link (fpcalc's) takes the dylib over the archive.
+      xavs = if !prev.stdenv.hostPlatform.isDarwin then prev.xavs else prev.xavs.overrideAttrs (o: {
+        postInstall = (o.postInstall or "") + ''
+          rm -f $out/lib/libxavs*.dylib
+        '';
+      });
       # Its CMake knows 32-bit x86 only as i386/x86, so i686 builds no SSE
       # sources while com_util.h, going by the compiler, still calls them.
       uavs3d = if !prev.stdenv.hostPlatform.isx86_32 then prev.uavs3d else prev.uavs3d.overrideAttrs (o: {
