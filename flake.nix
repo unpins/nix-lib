@@ -2092,6 +2092,10 @@ EOF
           in
           (static.libarchive.override { xarSupport = false; }).overrideAttrs (oa: {
             doCheck = false;
+            # lrzip has no library: a consumer folds it as a hidden program
+            # (multicall.hiddenModules, package "lrzip"), whose entry the
+            # patch calls in the forked child; elsewhere it execs lrzip.
+            patches = (oa.patches or [ ]) ++ [ ./libarchive-folded-lrzip.patch ];
             buildInputs = unused (oa.buildInputs or [ ])
               ++ nixpkgs.lib.optional isDarwin (withUtf8Mac static.libiconvReal);
             # mbedtls, lz4 and lzo are PROPAGATED (not plain buildInputs) so every consumer's

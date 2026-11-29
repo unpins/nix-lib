@@ -1,0 +1,77 @@
+--- a/libarchive/filter_fork_posix.c
++++ b/libarchive/filter_fork_posix.c
+@@ -70,6 +70,24 @@
+ 
+ #include "filter_fork.h"
+ 
++#include <signal.h>
++#include <stdio.h>
++#ifndef NSIG
++#  define NSIG 65
++#endif
++extern int optreset;
++
++/* unpins: a binary that carries lrzip as a hidden program defines this entry
++   strongly, and the link takes it over this weak default -- which runs the
++   external program, as upstream does.  */
++__attribute__((weak)) int
++unpin__lrzip__lrzip_main(int argc, char **argv, char **envp)
++{
++	(void)argc; (void)envp;
++	execvp(argv[0], argv);
++	return 254;
++}
++
+ int
+ __archive_create_child(const char *cmd, int *child_stdin, int *child_stdout,
+ 		pid_t *out_child)
+@@ -113,6 +131,41 @@
+ 		stdout_pipe[1] = tmp;
+ 	}
+ 
++	/* lrzip runs in a forked child: through its entry above, or the
++	   weak default's execvp.  Not vfork, not posix_spawn: the child runs
++	   code of this binary.  */
++	if (strcmp(cmdline->path, "lrzip") == 0) {
++		fflush(NULL);
++		child = fork();
++		if (child == -1)
++			goto stdout_opened;
++		if (child == 0) {
++			close(stdin_pipe[1]);
++			close(stdout_pipe[0]);
++			if (dup2(stdin_pipe[0], 0) == -1 ||
++			    dup2(stdout_pipe[1], 1) == -1)
++				_exit(254);
++			if (stdin_pipe[0] != 0)
++				close(stdin_pipe[0]);
++			if (stdout_pipe[1] != 1)
++				close(stdout_pipe[1]);
++			for (int s = 1; s < NSIG; s++) {
++				struct sigaction sa;
++				if (sigaction(s, NULL, &sa) == 0 &&
++				    sa.sa_handler != SIG_DFL &&
++				    sa.sa_handler != SIG_IGN)
++					signal(s, SIG_DFL);
++			}
++			/* lrzip parses with the getopt state this process left.  */
++			optreset = 1;
++			optind = 1;
++			/* exit, not _exit: lrzip's stdio flushes at exit.  */
++			exit(unpin__lrzip__lrzip_main(cmdline->argc,
++			    cmdline->argv, NULL));
++		}
++		goto spawned;
++	}
++
+ #if HAVE_POSIX_SPAWNP
+ 
+ 	r = posix_spawnattr_init(&attr);
+@@ -196,6 +249,7 @@
+ 	}
+ #endif /* HAVE_POSIX_SPAWNP */
+ 
++spawned:
+ 	close(stdin_pipe[0]);
+ 	close(stdout_pipe[1]);
+ 
