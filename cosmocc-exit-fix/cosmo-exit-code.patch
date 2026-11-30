@@ -1,0 +1,157 @@
+Windows exit codes from cosmo programs came out shifted: exit(1) gave cmd
+and PowerShell 256, because _Exit hands the POSIX wait status (code << 8)
+to TerminateProcess. A cosmo parent also read a native child's exit code
+as a signal (cmd /c exit 7 -> "killed by SIGBUS").
+
+TerminateThisProcess now turns the wait status back into an exit code, and
+marks a signal with 0x24000000 | sig (0x23 is cosmo's execve marker). kill
+and fork send the same marker. The parent decodes: the marker is a signal,
+an NTSTATUS error is a crash signal, anything else an exit code. The execve
+relay passes the child's code on raw.
+
+diff -ru a/libc/intrin/terminatethisprocess.c b/libc/intrin/terminatethisprocess.c
+--- a/libc/intrin/terminatethisprocess.c	2026-11-26 14:37:09.985533060 -0300
++++ b/libc/intrin/terminatethisprocess.c	2026-11-26 14:37:26.340911069 -0300
+@@ -20,6 +20,7 @@
+ #include "libc/calls/sig.internal.h"
+ #include "libc/limits.h"
+ #include "libc/nt/files.h"
++#include "libc/nt/enum/status.h"
+ #include "libc/nt/memory.h"
+ #include "libc/nt/runtime.h"
+ #include "libc/nt/thunk/msabi.h"
+@@ -31,9 +32,10 @@
+ __msabi extern typeof(UnmapViewOfFile) *const __imp_UnmapViewOfFile;
+ 
+ /**
+- * Terminates the calling process and all of its threads.
++ * Terminates the calling process with a raw Windows exit code.
+  */
+-textwindows dontinstrument void TerminateThisProcess(uint32_t dwWaitStatus) {
++textwindows dontinstrument wontreturn void __terminate_this_process_nt(
++    uint32_t dwExitCode) {
+ 
+   // delete sig file
+   char16_t path[128];
+@@ -46,8 +48,25 @@
+ 
+   // "When a process terminates itself, TerminateProcess stops execution
+   // of the calling thread and does not return." -Quoth MSDN
+-  __imp_TerminateProcess(-1, dwWaitStatus);
++  __imp_TerminateProcess(-1, dwExitCode);
+   __builtin_unreachable();
+ }
+ 
++/**
++ * Terminates the calling process and all of its threads.
++ *
++ * An exit keeps its number, as cmd and PowerShell expect; a signal gets
++ * the 0x24 marker so a cosmo parent can tell it from an exit code.
++ */
++textwindows dontinstrument void TerminateThisProcess(uint32_t dwWaitStatus) {
++  uint32_t code;
++  if (!(dwWaitStatus & 0x7f))
++    code = dwWaitStatus >> 8;
++  else
++    code = 0x24000000u | (dwWaitStatus & 0xffff);
++  if (code == kNtStillActive)
++    code = 0xc9af3d51u;
++  __terminate_this_process_nt(code);
++}
++
+ #endif /* __x86_64__ */
+diff -ru a/libc/proc/execve-nt.greg.c b/libc/proc/execve-nt.greg.c
+--- a/libc/proc/execve-nt.greg.c	2026-11-26 14:37:09.993532755 -0300
++++ b/libc/proc/execve-nt.greg.c	2026-11-26 14:37:26.340911069 -0300
+@@ -55,6 +55,8 @@
+ #include "libc/thread/thread.h"
+ #ifdef __x86_64__
+ 
++void __terminate_this_process_nt(uint32_t) wontreturn;
++
+ __msabi extern typeof(CloseHandle) *const __imp_CloseHandle;
+ __msabi extern typeof(TerminateProcess) *const __imp_TerminateProcess;
+ 
+@@ -201,10 +203,8 @@
+         __imp_CloseHandle(pi.hProcess);
+         pi.hProcess = status & 0x00FFFFFF;
+       } else {
+-        // handle child _Exit()
+-        if (status == 0xc9af3d51u)
+-          status = kNtStillActive;
+-        TerminateThisProcess(status);
++        // handle child _Exit(): pass its exit code on unchanged
++        __terminate_this_process_nt(status);
+       }
+     }
+   }
+diff -ru a/libc/proc/fork-nt.c b/libc/proc/fork-nt.c
+--- a/libc/proc/fork-nt.c	2026-11-26 14:37:10.009532147 -0300
++++ b/libc/proc/fork-nt.c	2026-11-26 14:37:26.340911069 -0300
+@@ -298,7 +298,7 @@
+   } else {
+     if (errno != ENOMEM)
+       eagain();  // posix fork() only specifies two errors
+-    TerminateProcess(procinfo.hProcess, SIGKILL);
++    TerminateProcess(procinfo.hProcess, 0x24000000u | SIGKILL);
+     CloseHandle(procinfo.hProcess);
+     dll_make_first(&__proc.free, &proc->elem);
+     return -1;
+diff -ru a/libc/proc/kill-nt.c b/libc/proc/kill-nt.c
+--- a/libc/proc/kill-nt.c	2026-11-26 14:37:10.001532451 -0300
++++ b/libc/proc/kill-nt.c	2026-11-26 14:37:26.340911069 -0300
+@@ -71,7 +71,7 @@
+             atomic_fetch_or_explicit(sigproc, 1ull << (sig - 1),
+                                      memory_order_release);
+           } else {
+-            TerminateProcess(pr->handle, sig);
++            TerminateProcess(pr->handle, 0x24000000u | sig);
+           }
+         }
+         __proc_unlock();
+@@ -116,7 +116,7 @@
+   // process will report WIFSIGNALED with WTERMSIG(sig)
+   if (sig != 9)
+     STRACE("warning: kill() sending %G via terminate", sig);
+-  bool32 ok = TerminateProcess(handle, sig);
++  bool32 ok = TerminateProcess(handle, 0x24000000u | sig);
+   if (closeme)
+     CloseHandle(closeme);
+   if (ok)
+diff -ru a/libc/proc/proc.c b/libc/proc/proc.c
+--- a/libc/proc/proc.c	2026-11-26 14:37:10.013531996 -0300
++++ b/libc/proc/proc.c	2026-11-26 14:37:26.344910916 -0300
+@@ -61,6 +61,22 @@
+ #include "third_party/nsync/mu.h"
+ #ifdef __x86_64__
+ 
++// Windows exit code -> POSIX wait status. A cosmo child marks a signal
++// with 0x24; anything else is an exit code, from cosmo or a native
++// program, except a native crash (NTSTATUS error), which is a signal.
++static textwindows int __proc_wstatus(uint32_t status) {
++  int code;
++  if (status == 0xc9af3d51u)
++    return (kNtStillActive & 0xff) << 8;
++  if ((status & 0xff000000u) == 0x24000000u)
++    return status & 0xffff;
++  if (status == 0xc000013au)  // STATUS_CONTROL_C_EXIT
++    return SIGINT;
++  if ((status & 0xf0000000u) == 0xc0000000u)
++    return __sig_crash_sig(status, &code);
++  return (status & 0xff) << 8;
++}
++
+ /**
+  * @fileoverview Windows Subprocess Management.
+  */
+@@ -106,9 +122,7 @@
+     pr->handle = status & 0x00FFFFFF;
+   } else {
+     // handle child _Exit()
+-    if (status == 0xc9af3d51u)
+-      status = kNtStillActive;
+-    pr->wstatus = status;
++    pr->wstatus = __proc_wstatus(status);
+     if (!iswait4 && !pr->waiters && !__proc.waiters &&
+         (__sighandrvas[SIGCHLD] == (uintptr_t)SIG_IGN ||
+          (__sighandflags[SIGCHLD] & SA_NOCLDWAIT))) {

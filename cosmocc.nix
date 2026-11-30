@@ -36,6 +36,20 @@ let
     hash = "sha256-REmrFsQCgMspD+JXxpqOUIgYgNTlJsxNQby/35Lje1k=";
   };
 
+  # Upstream sources of the Windows exit-status path; see cosmocc-exit-fix/.
+  cosmoExitSrcs = builtins.mapAttrs
+    (name: hash: pkgs.fetchurl {
+      url = "https://raw.githubusercontent.com/jart/cosmopolitan/${version}/libc/${name}";
+      inherit hash;
+    })
+    {
+      "intrin/terminatethisprocess.c" = "sha256-VI38ruYDhelwCC4KkVozt3JwfCQS+Dd59cOJO7dktGI=";
+      "proc/execve-nt.greg.c" = "sha256-hlVW9RBaShHoV5Z+ox3VSUmUJFYYalAfmrpn1o06dYw=";
+      "proc/kill-nt.c" = "sha256-KOPAdej2b+2MZp0ROSJhG0698DXTyIWLSHaw+ouHbO0=";
+      "proc/fork-nt.c" = "sha256-OiIbJCO1kikJMXMZ6/N9ERcwUIPahr+gC2n/kFQJeLY=";
+      "proc/proc.c" = "sha256-LTKpV3RJhKItiMnTZeWcdzb57hUzTwTNbCbBl2yR1n0=";
+    };
+
   # Upstream third_party/tz sources. localtime.c gets the Windows
   # system-timezone fix (see cosmocc-tz-fix/); the headers are its quoted
   # includes, which cosmocc.zip doesn't ship.
@@ -152,6 +166,29 @@ let
         $out/x86_64-linux-cosmo/lib/libcosmo.a $TMPDIR/pathbuild/commandv.o
       $out/bin/aarch64-linux-cosmo-ar r \
         $out/aarch64-linux-cosmo/lib/libcosmo.a $TMPDIR/pathbuild/.aarch64/commandv.o
+
+      # And the exit-status path: on Windows exit(1) reached cmd as 256, and
+      # a cosmo parent took a native child's exit code for a signal. See
+      # cosmocc-exit-fix/. The five files are x86_64-only; build flags follow
+      # their BUILD.mk (intrin, .greg).
+      mkdir -p $TMPDIR/exitbuild
+      ${lib.concatStrings (lib.mapAttrsToList (name: src: ''
+        install -Dm644 ${src} $TMPDIR/cosmosrc/libc/${name}
+      '') cosmoExitSrcs)}
+      patch -p1 -d $TMPDIR/cosmosrc < ${./cosmocc-exit-fix/cosmo-exit-code.patch}
+      ( cd $TMPDIR/exitbuild
+        cc="$out/bin/x86_64-unknown-cosmo-cc -U__COSMOCC__ -D_COSMO_SOURCE -O2 -ffunction-sections -fdata-sections"
+        $cc -ffreestanding -fno-sanitize=all -fno-stack-protector \
+          -c -o terminatethisprocess.o $TMPDIR/cosmosrc/libc/intrin/terminatethisprocess.c
+        $cc -D__MGENERAL_REGS_ONLY__ -mgeneral-regs-only -fno-stack-protector \
+          -fno-instrument-functions -fno-optimize-sibling-calls -fno-sanitize=all \
+          -ffreestanding -fwrapv \
+          -c -o execve-nt.greg.o $TMPDIR/cosmosrc/libc/proc/execve-nt.greg.c
+        for f in kill-nt fork-nt proc; do
+          $cc -c -o $f.o $TMPDIR/cosmosrc/libc/proc/$f.c
+        done
+        $out/bin/x86_64-linux-cosmo-ar r $out/x86_64-linux-cosmo/lib/libcosmo.a \
+          terminatethisprocess.o execve-nt.greg.o kill-nt.o fork-nt.o proc.o )
 
       runHook postUnpack
     '';
