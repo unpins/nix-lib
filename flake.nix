@@ -4304,6 +4304,7 @@ CBODY
         mkMegaMulticallFlat =
           { pkgs
           , name ? "unpinbox"
+          , binName ? name           # bin/<binName>; `name` becomes a compat link
           , modules                  # [ multicallModule manifest, … ]
           , nameOverrides ? { }      # { oldName = newName; } collision fixes
           , defaultApplet ? null     # applet name to run bare (null = list)
@@ -4432,7 +4433,7 @@ CBODY
             # it (same as the cosmo path's `${name}.exe`). No-op for every Linux
             # target. Derived from the link `pkgs` host platform.
             isWin = pkgs.stdenv.hostPlatform.isWindows or false;
-            binFile = if isWin then "${name}.exe" else name;
+            binFile = if isWin then "${binName}.exe" else binName;
             # The import stubs only the fold link can be missing (see winForceLibs).
             # Last on the line, after every object, so static resolution works.
             # Empty off windows — it must not add a token, or every native mega
@@ -4585,17 +4586,17 @@ CBODY
                   alldeps=( ${nixpkgs.lib.concatStringsSep " " depArchives} "''${autodeps[@]}" )
                   depgrp=()
                   [ "''${#alldeps[@]}" -gt 0 ] && depgrp=( -Wl,--start-group "''${alldeps[@]}" -Wl,--end-group )
-                  ${face} -O2 -o ${name} multicall/dispatcher.c \
+                  ${face} -O2 -o ${binName} multicall/dispatcher.c \
                     ${cosmoModuleLink} \
                     "''${depgrp[@]}"
                 '';
                 postLink = ''
-                  ${cosmoApelink} -o ${name}.ape ${name}
-                  ${cosmoApelink} -V ${cosmoVbits} -o ${name}.exe ${name}
+                  ${cosmoApelink} -o ${binName}.ape ${binName}
+                  ${cosmoApelink} -V ${cosmoVbits} -o ${binName}.exe ${binName}
                 '';
                 install = ''
-                  install -m755 ${name}.ape "$out/bin/${name}.ape"
-                  install -m755 ${name}.exe "$out/bin/${name}.exe"
+                  install -m755 ${binName}.ape "$out/bin/${binName}.ape"
+                  install -m755 ${binName}.exe "$out/bin/${binName}.exe"
                 '';
               };
             };
@@ -4620,7 +4621,7 @@ CBODY
                 runHook preBuild
                 mkdir -p multicall
                 printf '${nixpkgs.lib.concatStringsSep "\\n" appletLines}\n' > multicall/applets.list
-                ${multicallTableDispatcherC { inherit name; defaultApplet = defaultSan; windows = isWin && !cosmoMode; }}
+                ${multicallTableDispatcherC { name = binName; defaultApplet = defaultSan; windows = isWin && !cosmoMode; }}
                 ${engineRec.prelude}${autoDepsPrelude}
                 ${engineRec.linkLine}${engineRec.postLink}runHook postBuild
               '';
@@ -4671,8 +4672,8 @@ CBODY
                 done
               '';
           in
-          unpinEmbedWrap pkgs {
-            primary = name;
+          unpinEmbedWrap pkgs ({
+            primary = binName;
             # The whole table, the binary's own name included — `unpin install`
             # is what drops the name that collides with the binary itself.
             aliases = names;
@@ -4688,7 +4689,7 @@ CBODY
                 cp -rL --no-preserve=mode ${combinedRt}/. "$__unpin_stage/"
                 chmod -R u+w "$__unpin_stage" 2>/dev/null || true
               '';
-          } megaDrv;
+          } // nixpkgs.lib.optionalAttrs (binName != name) { compatLinks = [ name ]; }) megaDrv;
 
         # Why not overlays for per-package fixes? `appendOverlays` invalidates
         # `pkgsBuildHost.stdenv` → cascade rebuild of compiler-rt-libc-static etc.
@@ -6260,7 +6261,7 @@ CBODY
                     ''
                   else if builtins.elem dp appletNames then dp else null;
                 selfFolded = mkMegaMulticall {
-                  inherit pkgs name;
+                  inherit pkgs name binName;
                   modules = [ multicallManifest ];
                   defaultApplet = selfFoldDefault;
                 };
