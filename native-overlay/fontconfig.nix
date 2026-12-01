@@ -15,11 +15,20 @@
 #    strings; `/tmp` symlinks to `/private/tmp`, so the test writes `/tmp/...`
 #    and reads the canonicalised `/private/tmp/...`. Upstream test bug (the
 #    other 10/13 pass); consumers only need the library + .pc.
+#
+# 3. No fonts.conf (macOS, Windows, a bare Linux): go straight to the
+#    fallback above instead of printing "Cannot load default config file"
+#    on every run. An explicit FONTCONFIG_FILE still complains. Shared with
+#    mingw-overlay/fontconfig.nix.
 { lib }:
 {
   autoWire = "static";
   apply = pkgs:
+    let patch = ./fontconfig-quiet-no-config.patch; in
     pkgs.fontconfig.overrideAttrs (oa: {
+      # Consumers re-apply nativeFixes.fontconfig on darwin over the autoWired
+      # one; add the patch once.
+      patches = (oa.patches or [ ]) ++ lib.optional (!lib.elem patch (oa.patches or [ ])) patch;
       configureFlags = builtins.filter
         (f: !(lib.hasPrefix "--with-default-fonts=" f))
         (oa.configureFlags or [ ]);

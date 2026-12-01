@@ -8,10 +8,11 @@
 # defaults: the system and per-user font folders when no fonts.conf is found,
 # and a cache under LOCALAPPDATA. With the store path a Windows binary knew no
 # fonts — ffmpeg's `drawtext` without `fontfile=` found none (see
-# native-overlay/fontconfig.nix).
+# native-overlay/fontconfig.nix). Its no-fonts.conf patch applies here too.
 { lib }:
 self: super:
 super.fontconfig.overrideAttrs (oa: {
+  patches = (oa.patches or [ ]) ++ [ ../native-overlay/fontconfig-quiet-no-config.patch ];
   configureFlags = builtins.filter
     (f: !(lib.hasPrefix "--with-default-fonts=" f || lib.hasPrefix "--with-cache-dir=" f))
     (oa.configureFlags or [ ]);

@@ -1,0 +1,20 @@
+--- a/src/fcinit.c
++++ b/src/fcinit.c
+@@ -108,6 +108,17 @@
+ 
+     FcInitDebug();
+ 
++    /* No fonts.conf at all (macOS, Windows, a bare Linux): the built-in
++     * fallback is the intended configuration, not an error. */
++    {
++	FcChar8    *file = FcConfigGetFilename (config, 0);
++	const char *env = getenv ("FONTCONFIG_FILE");
++
++	if (!file && !(env && env[0]))
++	    return FcInitFallbackConfigWithFilter (config, FcConfigGetSysRoot (config));
++	FcStrFree (file);
++    }
++
+     if (!FcConfigParseAndLoad (config, 0, FcTrue)) {
+ 	const FcChar8 *sysroot = FcConfigGetSysRoot (config);
+ 	FcConfig      *fallback = FcInitFallbackConfigWithFilter (config, sysroot);
