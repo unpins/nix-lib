@@ -404,12 +404,16 @@ let
       }
       ./cosmo-apelink-hook.sh;
 
+    # NLS off, as in the engine stdenv (see flake.nix noNlsHook).
+    noNlsHook = buildPackages.makeSetupHook
+      { name = "unpin-no-nls"; } ./no-nls-hook.sh;
+
     stdenv =
       let
         ccOverridden = buildPackages.overrideCC baseStdenv crossCC;
         withHook = ccOverridden.override (old: {
           extraNativeBuildInputs = (old.extraNativeBuildInputs or [ ])
-            ++ [ configSubHook apelinkHook ];
+            ++ [ configSubHook apelinkHook noNlsHook ];
         });
         # cosmocc is static-only (no .so). Applying makeStaticLibraries here
         # (not lower) keeps it on the host-side cosmo stdenv only —

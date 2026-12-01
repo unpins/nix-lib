@@ -1303,6 +1303,13 @@ EOF
                 }
                 postConfigureHooks+=(_unpinsAssertMesonBuildCpu)
               '');
+            # NLS off set-wide: the catalog ships no message catalogs, and musl's
+            # in-libc gettext turns NLS on wherever configure looks (on darwin
+            # and mingw it links libintl). cosmocc.nix attaches the same hook.
+            # Only where the build declares the option (an unknown flag is fatal
+            # to meson and to non-autoconf configures); an explicit enable from
+            # nixpkgs is overridden, an explicit disable left alone.
+            noNlsHook = pkgs.makeSetupHook { name = "unpin-no-nls"; } ./no-nls-hook.sh;
             # nixpkgs' makeStaticDarwin adapter appends `-static-libgcc` to
             # NIX_CFLAGS_LINK whenever `stdenv.cc.isGNU` — and the engine cc claims
             # GNU on purpose (see (1) in the header). The adapter re-reads
@@ -1377,7 +1384,7 @@ EOF
               # to bootstrap their libc++/compiler-rt runtime.
               // nixpkgs.lib.optionalAttrs isDarwinTarget { SDKROOT = "${pkgs.apple-sdk.sdkroot}"; })
             ((pkgs.overrideCC hostPkgs.stdenv cc).override (old: {
-              extraNativeBuildInputs = (old.extraNativeBuildInputs or [ ]) ++ [ seedHook ]
+              extraNativeBuildInputs = (old.extraNativeBuildInputs or [ ]) ++ [ seedHook noNlsHook ]
                 ++ nixpkgs.lib.optional captureLinks captureHook
                 ++ nixpkgs.lib.optional mesonCanMislabelBuildCpu buildCcHook
                 ++ nixpkgs.lib.optional isDarwinTarget dropStaticLibgccHook;
