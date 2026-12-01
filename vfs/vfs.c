@@ -658,6 +658,105 @@ extern int __real_win32_stat(const char *name, void *stbuf);
 extern int __real_win32_lstat(const char *name, void *stbuf);
 extern int __real_win32_access(const char *path, int mode);
 
+#ifdef UNPIN_VFS_DIRS
+/* Directories (perl tests -d on @INC entries, opendir()s module dirs). A /zip
+ * dir is served by a real one, so perl's own win32_stat/opendir/readdir do the
+ * work: stat answers from the temp dir, opendir from a mirror holding an empty
+ * entry per child. */
+extern void *__real_win32_opendir(const char *filename);
+
+static int win_is_dir(const char *key) {
+    if (vfs_hidden(key) || !unpin_vfs_init()) return 0;
+    size_t kl = strlen(key);
+    if (kl == 0) return 1;  /* the mount root */
+    mz_uint n = mz_zip_reader_get_num_files(&g_zip);
+    char name[VFS_PATHMAX];
+    for (mz_uint i = 0; i < n; i++) {
+        mz_uint fl = mz_zip_reader_get_filename(&g_zip, i, name, sizeof name);
+        if (fl > kl + 1 && memcmp(name, key, kl) == 0 && name[kl] == '/') return 1;
+    }
+    return 0;
+}
+
+/* GetTempPathA without its trailing separator: a real directory to stat. */
+static const char *win_tmp_dir(void) {
+    static char dir[MAX_PATH];
+    if (!dir[0]) {
+        DWORD dl = GetTempPathA(sizeof dir, dir);
+        if (dl == 0 || dl >= sizeof dir) { dir[0] = '\0'; return NULL; }
+        while (dl > 3 && (dir[dl - 1] == '\\' || dir[dl - 1] == '/')) dir[--dl] = '\0';
+    }
+    return dir;
+}
+
+struct win_mirror { char *key, *path; struct win_mirror *next; };
+static struct win_mirror *mirrors;
+
+static void mirror_cleanup(void) {
+    for (struct win_mirror *m = mirrors; m; m = m->next) {
+        char pat[MAX_PATH], child[MAX_PATH];
+        WIN32_FIND_DATAA fd;
+        snprintf(pat, sizeof pat, "%s\\*", m->path);
+        HANDLE h = FindFirstFileA(pat, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+                snprintf(child, sizeof child, "%s\\%s", m->path, fd.cFileName);
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryA(child);
+                else DeleteFileA(child);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+        RemoveDirectoryA(m->path);
+    }
+}
+
+/* One mirror per dir per process: an empty file or dir for each child. */
+static const char *win_mirror(const char *key) {
+    for (struct win_mirror *m = mirrors; m; m = m->next)
+        if (!strcmp(m->key, key)) return m->path;
+    const char *tmp = win_tmp_dir();
+    char path[MAX_PATH], child[MAX_PATH], seg[MAX_PATH];
+    if (!tmp || GetTempFileNameA(tmp, "uvd", 0, path) == 0) return NULL;
+    DeleteFileA(path);
+    if (!CreateDirectoryA(path, NULL)) return NULL;
+    struct win_mirror *m = calloc(1, sizeof *m);
+    if (!m || !(m->key = _strdup(key)) || !(m->path = _strdup(path))) {
+        if (m) { free(m->key); free(m); }
+        RemoveDirectoryA(path);
+        return NULL;
+    }
+    if (!mirrors) atexit(mirror_cleanup);
+    m->next = mirrors; mirrors = m;
+    mz_uint n = mz_zip_reader_get_num_files(&g_zip);
+    for (mz_uint i = 0; i < n; i++) {
+        int is_dir = 0;
+        if (!vfs_child_seg(i, key, strlen(key), seg, sizeof seg, &is_dir)) continue;
+        if (snprintf(child, sizeof child, "%s\\%s", path, seg) >= (int)sizeof child) continue;
+        if (is_dir) { CreateDirectoryA(child, NULL); continue; }
+        HANDLE h = CreateFileA(child, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    return m->path;
+}
+
+void *__wrap_win32_opendir(const char *filename) {
+    char key[MAX_PATH];
+    if (win_key(filename, key, sizeof key)) {
+        if (!win_is_dir(key)) { errno = ENOENT; return NULL; }
+        const char *m = win_mirror(key);
+        if (!m) { errno = EIO; return NULL; }
+        return __real_win32_opendir(m);
+    }
+    return __real_win32_opendir(filename);
+}
+#  define WIN_DIR_STAT(real, key, st) \
+     do { if (win_is_dir(key)) { const char *t_ = win_tmp_dir(); \
+            if (t_) return real(t_, st); } } while (0)
+#else
+#  define WIN_DIR_STAT(real, key, st) do { } while (0)
+#endif
+
 int __wrap_win32_open(const char *path, int oflag, ...) {
     char key[MAX_PATH];
     if (win_key(path, key, sizeof(key))) {
@@ -680,7 +779,7 @@ int __wrap_win32_stat(const char *name, void *st) {
     char key[MAX_PATH];
     if (win_key(name, key, sizeof(key))) {
         int i = vfs_find(key);
-        if (i < 0) { errno = ENOENT; return -1; }
+        if (i < 0) { WIN_DIR_STAT(__real_win32_stat, key, st); errno = ENOENT; return -1; }
         const char *m = materialize(i);
         if (!m) { errno = EIO; return -1; }
         return __real_win32_stat(m, st);
@@ -692,7 +791,7 @@ int __wrap_win32_lstat(const char *name, void *st) {
     char key[MAX_PATH];
     if (win_key(name, key, sizeof(key))) {
         int i = vfs_find(key);
-        if (i < 0) { errno = ENOENT; return -1; }
+        if (i < 0) { WIN_DIR_STAT(__real_win32_lstat, key, st); errno = ENOENT; return -1; }
         const char *m = materialize(i);
         if (!m) { errno = EIO; return -1; }
         return __real_win32_lstat(m, st);
@@ -702,8 +801,13 @@ int __wrap_win32_lstat(const char *name, void *st) {
 
 int __wrap_win32_access(const char *path, int mode) {
     char key[MAX_PATH];
-    if (win_key(path, key, sizeof(key)))
-        return vfs_find(key) >= 0 ? 0 : (errno = ENOENT, -1);
+    if (win_key(path, key, sizeof(key))) {
+        if (vfs_find(key) >= 0) return 0;
+#ifdef UNPIN_VFS_DIRS
+        if (win_is_dir(key)) return 0;
+#endif
+        errno = ENOENT; return -1;
+    }
     return __real_win32_access(path, mode);
 }
 
