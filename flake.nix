@@ -4698,48 +4698,6 @@ CBODY
               '';
           } // nixpkgs.lib.optionalAttrs (binName != name) { compatLinks = [ name ]; }) megaDrv;
 
-        # Why not overlays for per-package fixes? `appendOverlays` invalidates
-        # `pkgsBuildHost.stdenv` → cascade rebuild of compiler-rt-libc-static etc.
-        # in pkgsStatic-darwin (uncached; Hydra only builds pkgsStatic-linux) =
-        # 30-60 min of darwin CI per configureFlag. Fake-cross via differing config
-        # strings broke autotools (cross mode disables AC_RUN_IFELSE, which
-        # apple-sdk's atf needs). So `drv.override`/`.overrideAttrs` inside the
-        # consumer closures is the only path keeping both the cached toolchain AND
-        # native-mode configure.
-
-        # Rebuild `drv` with every dep in `drv.override.__functionArgs` swapped
-        # for its `pkgsStatic` counterpart (.a-only), falling back to
-        # `dropSharedLibs` when no pkgsStatic variant exists: for a darwin package
-        # whose configure passes `-static` (libSystem link probe fails), keep the
-        # regular build but static its deps. No package uses it today (tmux's
-        # darwin build is pkgsStatic on the engine). Preferring pkgsStatic over
-        # postFixup-delete dodges the
-        # dyld-at-build-time pitfall (ncurses' tic links libncursesw.dylib and runs
-        # at build time).
-        withDepsSharedPruned = pkgs: drv:
-          let
-            fnArgs = drv.override.__functionArgs or { };
-            isPrunableDrv = v:
-              builtins.isAttrs v
-              && (v.type or null) == "derivation"
-              && v ? overrideAttrs;
-            pruneOne = name:
-              let
-                staticDep = pkgs.pkgsStatic.${name} or null;
-                regularDep = pkgs.${name} or null;
-              in
-              if staticDep != null && isPrunableDrv staticDep
-              then { inherit name; value = staticDep; }
-              else if regularDep != null && isPrunableDrv regularDep
-              then { inherit name; value = dropSharedLibs regularDep; }
-              else null;
-            overrides = builtins.listToAttrs (
-              builtins.filter (x: x != null)
-                (map pruneOne (builtins.attrNames fnArgs))
-            );
-          in
-          drv.override overrides;
-
         # `mingwStaticCross pkgs` = `pkgs.pkgsCross.mingwW64` + an overlay that,
         # on mingw, (1) wraps stdenv with `makeStaticLibraries` (injects
         # --enable-static/-DBUILD_SHARED_LIBS=OFF/-Ddefault_library=static) and
