@@ -12,6 +12,7 @@ cross.stdenv.mkDerivation {
   patches = pkgs.unzip.patches ++ [
     ./mingw-windows-h-before-globals.patch
     ./mingw-utf8-manifest.patch
+    ./mingw-utf8-names.patch
   ];
 
   strictDeps = true;
@@ -25,6 +26,8 @@ cross.stdenv.mkDerivation {
     "RC=${prefix}-windres"
     "NOASM=1"
     "CC_CPU_OPT="
+    # isprint() rejects every byte of a UTF-8 name (see lib.unpinUnzip).
+    "LOCAL_UNZIP=-DNO_WORKING_ISPRINT"
   ];
   buildFlags = [ "unzip.exe" "funzip.exe" ];
 

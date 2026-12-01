@@ -1,0 +1,62 @@
+Show non-ASCII names on Windows. Under the UTF-8 code page of
+mingw-utf8-manifest.patch, names are UTF-8, but every message went through
+CharToOemA, which reads them as cp1252 (é is converted as "Ã©"). Pass
+them through instead and switch the console to UTF-8 for the run.
+
+--- a/unzip.c
++++ b/unzip.c
+@@ -730,6 +730,26 @@
+ /*  Primary UnZip entry point  */
+ /*******************************/
+ 
++#ifdef __MINGW32__
++/* Names are UTF-8 under our manifest, and INTERN_TO_OEM passes them through:
++   show them in UTF-8 and give the console its code page back at exit. */
++static UINT console_cp;
++
++static void restore_console(void)
++{
++    SetConsoleOutputCP(console_cp);
++}
++
++static void utf8_console(void)
++{
++    if (GetACP() != CP_UTF8) return;
++    console_cp = GetConsoleOutputCP();
++    if (console_cp != 0 && console_cp != CP_UTF8 && SetConsoleOutputCP(CP_UTF8))
++        atexit(restore_console);
++}
++#endif
++
++
+ int unzip(__G__ argc, argv)
+     __GDEF
+     int argc;
+@@ -757,6 +777,9 @@
+ 
+     /* initialize international char support to the current environment */
+     SETLOCALE(LC_CTYPE, "");
++#ifdef __MINGW32__
++    utf8_console();
++#endif
+ 
+ #ifdef UNICODE_SUPPORT
+     /* see if can use UTF-8 Unicode locale */
+--- a/win32/w32cfg.h
++++ b/win32/w32cfg.h
+@@ -275,7 +275,14 @@
+ #  define ISO_TO_INTERN(src, dst)  {if ((src) != (dst)) strcpy((dst), (src));}
+ #  define OEM_TO_INTERN(src, dst)  OemToAnsi(src, dst)
+ #  define INTERN_TO_ISO(src, dst)  {if ((src) != (dst)) strcpy((dst), (src));}
+-#  define INTERN_TO_OEM(src, dst)  AnsiToOem(src, dst)
++#  ifdef __MINGW32__
++     /* Under a UTF-8 process code page, CharToOemA reads the bytes as cp1252
++        and mangles every non-ASCII name; the console is switched to UTF-8. */
++#    define INTERN_TO_OEM(src, dst)  {if (GetACP() != CP_UTF8) AnsiToOem(src, dst); \
++                                     else if ((src) != (dst)) strcpy((dst), (src));}
++#  else
++#    define INTERN_TO_OEM(src, dst)  AnsiToOem(src, dst)
++#  endif
+ #endif /* CRTL_CP_IS_ISO */
+ #ifdef CRTL_CP_IS_OEM
+    /* C RTL's file system support assumes OEM coded strings */

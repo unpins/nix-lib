@@ -2050,6 +2050,11 @@ EOF
         # The patch keeps the i386 CRC asm out (see its header).
         unpinUnzip = pkgs: pkgs.pkgsStatic.unzip.overrideAttrs (o: {
           patches = (o.patches or [ ]) ++ [ ./unzip/configure-c-crc.patch ];
+          # isprint() rejects every byte of a UTF-8 name, so listings showed
+          # `caf?.txt`; only control codes are escaped then. Debian does the same.
+          env = (o.env or { }) // {
+            NIX_CFLAGS_COMPILE = toString (o.env.NIX_CFLAGS_COMPILE or "") + " -DNO_WORKING_ISPRINT";
+          };
         });
         unpinUnzipWindows = import ./unzip/mingw.nix;
 
