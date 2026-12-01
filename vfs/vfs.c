@@ -1144,6 +1144,9 @@ struct dirent *READDIR_FN(DIR *dir) {
         seen_add(d, seg, seg_len);
 
         memcpy(d->ent.d_name, seg, seg_len + 1);
+#if defined(__APPLE__)
+        d->ent.d_namlen = seg_len;                  /* perl reads this, not the NUL */
+#endif
         d->ent.d_ino = i + 1;                       /* nonzero, stable */
         d->ent.d_type = is_dir ? DT_DIR : DT_REG;
         return &d->ent;
