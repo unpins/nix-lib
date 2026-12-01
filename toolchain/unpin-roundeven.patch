@@ -1,0 +1,62 @@
+--- a/include/math.h
++++ b/include/math.h
+@@ -324,6 +324,12 @@
+ float       roundf(float);
+ long double roundl(long double);
+ 
++#if __STDC_VERSION__ >= 202311L || defined(_GNU_SOURCE)
++double      roundeven(double);
++float       roundevenf(float);
++long double roundevenl(long double);
++#endif
++
+ double      scalbln(double, long);
+ float       scalblnf(float, long);
+ long double scalblnl(long double, long);
+--- a/src/math/roundeven.c
++++ b/src/math/roundeven.c
+@@ -0,0 +1,10 @@
++#define _GNU_SOURCE
++#include <math.h>
++
++double roundeven(double x)
++{
++	double y = round(x);
++	if (fabs(x - y) == 0.5)
++		y = 2*round(x/2);
++	return y;
++}
+--- a/src/math/roundevenf.c
++++ b/src/math/roundevenf.c
+@@ -0,0 +1,10 @@
++#define _GNU_SOURCE
++#include <math.h>
++
++float roundevenf(float x)
++{
++	float y = roundf(x);
++	if (fabsf(x - y) == 0.5f)
++		y = 2*roundf(x/2);
++	return y;
++}
+--- a/src/math/roundevenl.c
++++ b/src/math/roundevenl.c
+@@ -0,0 +1,18 @@
++#define _GNU_SOURCE
++#include <float.h>
++#include <math.h>
++
++#if LDBL_MANT_DIG == 53 && LDBL_MAX_EXP == 1024
++long double roundevenl(long double x)
++{
++	return roundeven(x);
++}
++#else
++long double roundevenl(long double x)
++{
++	long double y = roundl(x);
++	if (fabsl(x - y) == 0.5L)
++		y = 2*roundl(x/2);
++	return y;
++}
++#endif

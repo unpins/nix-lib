@@ -714,13 +714,8 @@ rec {
       # Its LTO archive step looks for an llvm-ar beside the compiler.
       # Its -Werror holds on x86_64 and aarch64 only: clang elsewhere flags
       # -Wshorten-64-to-32 (32-bit) and -Wpass-failed (SIMDe on ppc64le).
-      # Its SIMDe takes __builtin_roundeven where the compiler has it; with no
-      # instruction for it (armv7, riscv64) that is a call to roundeven, which
-      # musl lacks. rint is the same in the default rounding mode.
       vvenc = let h = prev.stdenv.hostPlatform; in prev.vvenc.overrideAttrs (o: {
-        env = (o.env or { }) // { NIX_CFLAGS_COMPILE = "-Wno-uninitialized"
-          + prev.lib.optionalString (h.isAarch32 || h.isRiscV)
-            " -Dsimde_math_roundeven(v)=__builtin_rint(v) -Dsimde_math_roundevenf(v)=__builtin_rintf(v)"; };
+        env = (o.env or { }) // { NIX_CFLAGS_COMPILE = "-Wno-uninitialized"; };
         cmakeFlags = o.cmakeFlags ++ prev.lib.optional (!(h.isx86_64 || h.isAarch64))
           (prev.lib.cmakeBool "VVENC_ENABLE_WERROR" false);
         # libvvenc.pc glues the absolute install dirs onto the prefix and

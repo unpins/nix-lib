@@ -34,11 +34,13 @@
           # hands the engine a libc whose version string looks current and whose
           # code is not. `postPatch` there only rewrites `configure`, which this
           # payload never runs. `unpin-sqfs.patch` is the squashfs layer: inert
-          # until a binary carries an image footer.
+          # until a binary carries an image footer. `unpin-roundeven.patch` adds
+          # C23 roundeven{,f,l}: clang lowers __builtin_roundeven to that call
+          # where the ISA has no instruction (armv7, riscv64).
           muslSrc = origPkgs.applyPatches {
             name = "musl-${origPkgs.musl.version}-patched-source";
             inherit (origPkgs.musl) src;
-            patches = origPkgs.musl.patches ++ [ ./unpin-sqfs.patch ];
+            patches = origPkgs.musl.patches ++ [ ./unpin-sqfs.patch ./unpin-roundeven.patch ];
           };
           # musl ships no BSD compat headers. nixpkgs' musl installs Alpine's
           # three from postInstall under `useBSDCompatHeaders ? true`, a step
@@ -168,6 +170,10 @@
               done
               rm -rf "$__up"
               cp -r "${zigLibc}/include/generic-musl" "$__stage/libc/include/generic-musl"
+              # zig's public math.h is upstream's; take the patched one
+              # (roundeven declarations).
+              chmod u+w "$__stage/libc/include/generic-musl"
+              install -m644 "$__stage/libc/musl/include/math.h" "$__stage/libc/include/generic-musl/math.h"
               # The three BSD compat headers nixpkgs' musl installs and a
               # from-source build does not (useBSDCompatHeaders). generic-musl
               # is the tree the driver puts on -isystem, and its sys/ has 67
