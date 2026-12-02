@@ -6885,6 +6885,8 @@ CBODY
             # Read by unpins/action-build to drive CI config.
             manifest = {
               inherit name own_software nativeBuild;
+              # What the dispatcher prints; when it differs, bin/<name> is a compat link.
+              bin_name = binName;
               # null unless the caller opted in; otherwise a list of CLI args,
               # JSON-encoded so build.yml runs `<bin> <args>` after each build.
               inherit smoke;
