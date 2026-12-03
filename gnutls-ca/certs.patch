@@ -1,0 +1,14 @@
+--- a/lib/system/certs.c
++++ b/lib/system/certs.c
+@@ -103,7 +103,10 @@
+ 	return 0;
+ }
+ 
+-#if defined(DEFAULT_TRUST_STORE_FILE) || \
++#if defined(UNPIN_CA_POLICY) && !defined(_WIN32)
++/* unpins: nix-lib's CA policy replaces every upstream branch below. */
++#include "unpin_ca_gnutls.h"
++#elif defined(DEFAULT_TRUST_STORE_FILE) || \
+ 	(defined(DEFAULT_TRUST_STORE_PKCS11) && defined(ENABLE_PKCS11))
+ static int add_system_trust(gnutls_x509_trust_list_t list,
+ 			    unsigned int tl_flags, unsigned int tl_vflags)

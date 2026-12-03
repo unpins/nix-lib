@@ -4,10 +4,18 @@
 # range, so the generic C mpn instead; --disable-fat too, which configure
 # refuses without assembly. Static only: in buildPackages gmp is a stdenv
 # requisite, and overriding it there forks the darwin bootstrap.
+# autoWire "static": gmp also arrives transitively (gnutls -> nettle), where no
+# consumer applies it by hand. Idempotent, since those that do (php, fastfetch,
+# stress-ng, xvnc) now see an already fixed gmp.
 { lib }:
-pkgs:
-let h = pkgs.stdenv.hostPlatform; in
-if !(h.isDarwin && h.isx86_64 && h.isStatic) then pkgs.gmp else
-pkgs.gmp.overrideAttrs (o: {
-  configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-fat" "--disable-assembly" ];
-})
+{
+  autoWire = "static";
+  apply = pkgs:
+    let h = pkgs.stdenv.hostPlatform; in
+    if !(h.isDarwin && h.isx86_64 && h.isStatic)
+      || lib.elem "--disable-assembly" (pkgs.gmp.configureFlags or [ ])
+    then pkgs.gmp
+    else pkgs.gmp.overrideAttrs (o: {
+      configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-fat" "--disable-assembly" ];
+    });
+}
