@@ -34,7 +34,7 @@
       # curl, …) inherit that flag on their OWN link line, where the openssl-drv
       # stub above doesn't reach — so each would need its own stub. Strip
       # `-latomic` from the .pc instead: the `__atomic_*` libcalls resolve from
-      # every engine consumer's compiler-rt builtins (a6a3473 folded atomic.c in),
+      # every engine consumer's compiler-rt builtins (4bd2e2f folded atomic.c in),
       # so the flag is pure dead weight everywhere. One fix, every consumer clean.
       stripPcAtomic = o: {
         postInstall = (o.postInstall or "") + ''
