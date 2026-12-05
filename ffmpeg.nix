@@ -33,6 +33,9 @@ let
     , installLibs ? false
       # darwin engine: the iconv to link instead of Apple's (null = pkgs.libiconv).
     , iconv ? null
+      # VA-API and Vulkan through the host's drivers; the binary must link
+      # with foreignDlopen (mkStandaloneFlake). See nativeWith.
+    , hwaccel ? false
     }:
     let
       stdenv = pkgs.stdenv;
@@ -197,7 +200,8 @@ let
         ++ pkgs.lib.optional isEngine ./ffmpeg-engine-configure.patch
         ++ pkgs.lib.optionals (stdenv.hostPlatform.isRiscV or false)
           [ ./ffmpeg-riscv-hwprobe.patch ./ffmpeg-riscv-intmath-cxx.patch ]
-        ++ pkgs.lib.optional (isEngine && isMinGW) ./ffmpeg-mingw-nonlocal-labels.patch;
+        ++ pkgs.lib.optional (isEngine && isMinGW) ./ffmpeg-mingw-nonlocal-labels.patch
+        ++ pkgs.lib.optionals hwaccel [ ./ffmpeg-vulkan-no-debug.patch ./ffmpeg-vulkan-encode-no-queue.patch ];
 
       # pkgsBuildHost is the canonical "build tools that target host"
       # scope:
@@ -977,6 +981,27 @@ rec {
       #   - libcdio/libcdio-paranoia: Linux CDDA ioctls
       #   - libcaca: terminal output device, niche; pulls ncurses
       audio = ulib.unpinAudio pkgs.pkgsStatic;
+      # hwaccel: the drivers are the host's, loaded by foreign-dl, which
+      # exists on x86_64 and aarch64 only.
+      hw = (opts.hwaccel or false) && isLinux
+        && (pkgs.stdenv.hostPlatform.isx86_64 || pkgs.stdenv.hostPlatform.isAarch64);
+      # Static libva, DRM only. The driver search covers the distros' layouts
+      # (Fedora's freeworld/nonfree first, as its own libva does).
+      libvaStatic = (pkgs.pkgsStatic.libva.override { minimal = true; }).overrideAttrs (o: {
+        patches = (o.patches or [ ]) ++ [ ./libva-foreign-dl.patch ];
+        postPatch = (o.postPatch or "") + ''
+          substituteInPlace va/meson.build \
+            --replace-fail "libva = shared_library(" "libva = library(" \
+            --replace-fail "libva_drm = shared_library(" "libva_drm = library("
+        '';
+        mesonFlags = builtins.filter (f: !(pkgs.lib.hasPrefix "-Ddriverdir=" f)) (o.mesonFlags or [ ])
+          ++ [ "-Ddefault_library=static" "-Ddriverdir=${pkgs.lib.concatStringsSep ":" [
+          "/run/opengl-driver/lib/dri"
+          "/usr/lib/${pkgs.stdenv.hostPlatform.uname.processor}-linux-gnu/dri"
+          "/usr/lib64/dri-freeworld" "/usr/lib64/dri-nonfree" "/usr/lib64/dri"
+          "/usr/lib/dri" "/usr/lib64/va/drivers" ]}" ];
+        meta = o.meta // { badPlatforms = [ ]; };
+      });
       linuxOnlyExtras =
         if isLinux then {
           flags = [
@@ -989,7 +1014,7 @@ rec {
             "--enable-libxcb-shape"
             "--enable-libv4l2"
             "--enable-libdc1394"
-          ];
+          ] ++ pkgs.lib.optionals hw [ "--enable-vaapi" "--enable-vulkan" ];
           inputs = with pkgs.pkgsStatic; [
             libcdio      libcdio.dev
             libcdio-paranoia
@@ -1004,7 +1029,7 @@ rec {
             # directory, so every ALSA device failed on a user's machine.
             audio.alsaStatic audio.alsaStatic.dev
             audio.libpulse audio.libpulse.dev
-          ];
+          ] ++ pkgs.lib.optionals hw [ libvaStatic libvaStatic.dev pkgs.pkgsStatic.vulkan-headers ];
         } else { flags = [ ]; inputs = [ ]; };
       extras = {
         flags = sharedExtras.flags ++ linuxOnlyExtras.flags;
@@ -1023,7 +1048,7 @@ rec {
         pkgs = origPkgs;
         toolchain = ulib.unpinToolchain origPkgs.stdenv.buildPlatform.system;
       };
-    } // opts);
+    } // removeAttrs opts [ "hwaccel" ] // pkgs.lib.optionalAttrs hw { hwaccel = true; });
 
   # mingw: force pthreads (not w32threads) to match downstream codec
   # libs (x264, dav1d) that were built against pthreads. Same

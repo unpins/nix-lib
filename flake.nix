@@ -1796,6 +1796,34 @@ EOF
           '';
         };
 
+        # libunpinfdl.a (./foreign-dl): host drivers (Vulkan, VA-API) through
+        # dlopen in a static binary. `stdenv` is the one that links the binary.
+        foreignDlLib = { stdenv }: import ./foreign-dl {
+          inherit stdenv nixpkgs;
+          mt = llvmMultitool stdenv.buildPlatform.system;
+        };
+        # Where it exists: the engine's Linux x86_64/aarch64 static link (lld,
+        # so the archive needs no libc re-stated after it).
+        foreignDlHost = h: h.isLinux && (h.isStatic or false) && (h.isx86_64 || h.isAarch64);
+        # The final link's flags. 8 MiB thread stacks: a driver compiles
+        # shaders on whatever thread calls it. `--undefined` loads fdl.o before
+        # LTO: fetched only by a bitcode caller's __wrap_* reference it would
+        # come after LTO, whose libc (bitcode too) has then dropped what its
+        # __real_* need (whisper's dlopen: `undefined symbol: dlopen`). A
+        # package's own `$CC -r` keeps it too, so fdl.o lands in that object once.
+        foreignDlFlags = stdenv: prefix:
+          map (w: "${prefix}--wrap=${w}") (foreignDlLib { inherit stdenv; }).wraps
+          ++ [ "${prefix}--undefined=__wrap_dlopen" "${prefix}-z" "${prefix}stack-size=8388608" ];
+        # A single binary: rides NIX_LDFLAGS like withDnsFallback. On a `-r`
+        # partial link rSafeStrip drops the --wrap, and -lunpinfdl then pulls
+        # nothing (it defines only fdl_*, unpin_* and __wrap_*).
+        withForeignDlopen = staticPkgs: drv:
+          let st = staticPkgs.stdenv; in
+          if foreignDlHost st.hostPlatform
+          then appendLdFlags drv (builtins.concatStringsSep " " (foreignDlFlags st ""
+            ++ [ "-L${foreignDlLib { stdenv = st; }}/lib" "-lunpinfdl" ]))
+          else drv;
+
         # Wrap a built drv's final link with the DNS fallback (linux-static only;
         # darwin/windows keep their native resolver). `--wrap` rides NIX_LDFLAGS
         # (NIX_CFLAGS_LINK gets wiped in postConfigure by some builds, e.g.
@@ -4366,6 +4394,14 @@ CBODY
               then " -Wl,--wrap=getaddrinfo -Wl,--wrap=freeaddrinfo -Wl,--wrap=gethostbyname -Wl,--wrap=gethostbyname_r"
                 + " ${dnsFallbackLib { inherit (engines."unpin-llvm") stdenv; }}/lib/libunpindns.a"
               else "";
+            # Same for foreignDlopen (withForeignDlopen), engine link only.
+            anyFdl = builtins.any (m: m.requires.foreignDlopen or false) modules;
+            fdlLinkFlags =
+              if anyFdl && foreignDlHost pkgs.pkgsStatic.stdenv.hostPlatform
+              then let st = engines."unpin-llvm".stdenv; in
+                " " + builtins.concatStringsSep " " (foreignDlFlags st "-Wl,")
+                + " ${foreignDlLib { stdenv = st; }}/lib/libunpinfdl.a"
+              else "";
             moduleArchives = map (m: m.moduleArchive) modules;
             # Native (asm/SIMD) sidecars rescued by the bitcode hook — one per
             # bitcode module, linked in the back-ref group alongside depArchives so
@@ -4577,7 +4613,7 @@ CBODY
                     multicall/dispatcher.c \
                     ${nixpkgs.lib.concatStringsSep " " moduleArchives} \
                     ${groupOpen} ${nixpkgs.lib.concatStringsSep " " nativeArchives} ${nixpkgs.lib.concatStringsSep " " depArchives} "''${autodeps[@]}" ${groupClose} \
-                    ${darwinFrameworkFlags}${winForceFlags}${winSidecarFlags}${winRsrcFlags}${dnsLinkFlags}
+                    ${darwinFrameworkFlags}${winForceFlags}${winSidecarFlags}${winRsrcFlags}${dnsLinkFlags}${fdlLinkFlags}
                 '';
                 postLink = "";
                 install = ''
@@ -5635,6 +5671,10 @@ CBODY
           # (a non-consumer once tipped bzip2's bss into a SIGSEGV). No-op on
           # darwin/windows. See withDnsFallback.
           , dnsFallback ? false
+          # foreignDlopen: dlopen reaches the host's drivers (Vulkan ICDs,
+          # VA-API) through ./foreign-dl. Engine Linux x86_64/aarch64 only, a
+          # no-op elsewhere. See withForeignDlopen.
+          , foreignDlopen ? false
           # engine: which toolchain builds the NATIVE-LINUX artifact.
           #   "default"    → nixpkgs' static-musl stdenv, the catalog default.
           #   "unpin-llvm" → the SAME nixpkgs recipe through the vendored unpin-llvm
@@ -5914,7 +5954,8 @@ CBODY
                 # with and without `dnsFallback`. So the module says it, and the
                 # mega adds the wrap to its own link (mkMegaMulticall, anyDns).
                 // nixpkgs.lib.optionalAttrs (dnsFallback && pkgs.stdenv.hostPlatform.isLinux)
-                  { dnsFallback = true; };
+                  { dnsFallback = true; }
+                // nixpkgs.lib.optionalAttrs foreignDlopen { foreignDlopen = true; };
               # Basenames to rescue from the auto-derive's libc-split skip list
               # (e.g. "libcrypt.a" for a package that folds libxcrypt). Empty by
               # default — only libxcrypt-consuming folds (shadow) set it.
@@ -6146,8 +6187,9 @@ CBODY
                 # darwin/windows via withDnsFallback directly. The archive comes
                 # from the engine scope, so the compiler that built the binary
                 # builds it too.
-                base = if dnsFallback && pkgs.stdenv.hostPlatform.isLinux
+                base0 = if dnsFallback && pkgs.stdenv.hostPlatform.isLinux
                        then withDnsFallback engPkgs.pkgsStatic core else core;
+                base = if foreignDlopen then withForeignDlopen engPkgs.pkgsStatic base0 else base0;
                 # Ship by embedding man/aliases/runtime into the PRISTINE base in a
                 # post-build runCommand (unpinEmbedWrap): the base build is then
                 # shared byte-for-byte with library consumers, so there is ONE

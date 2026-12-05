@@ -1,0 +1,65 @@
+--- a/va/va.c
++++ b/va/va.c
+@@ -59,6 +59,24 @@
+ 
+ #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
+ 
++/* unpins: a static binary reaches the host's driver through foreign-dl
++   (nix-lib). The driver's functions get wrapped to run on the host libc, and
++   the callbacks it is handed to run on ours. Absent (weak null): unchanged. */
++extern void *unpin_foreign_wrap(void *) __attribute__((weak));
++extern void *unpin_native_wrap(void *) __attribute__((weak));
++
++/* words [first, n) of a vtable: function pointers, then zero padding */
++static void va_wrapForeign(void *table, size_t size, size_t first)
++{
++    void **w = table;
++    size_t i;
++    if (!unpin_foreign_wrap)
++        return;
++    for (i = first; i < size / sizeof(void *); i++)
++        if (w[i])
++            w[i] = unpin_foreign_wrap(w[i]);
++}
++
+ #ifndef HAVE_SECURE_GETENV
+ static char * secure_getenv(const char *name)
+ {
+@@ -315,6 +333,10 @@
+ 
+     ctx->error_callback = va_driverErrorCallback;
+     ctx->info_callback  = va_driverInfoCallback;
++    if (unpin_native_wrap) {
++        ctx->error_callback = (void (*)(VADriverContextP, const char *))unpin_native_wrap((void *)va_driverErrorCallback);
++        ctx->info_callback  = (void (*)(VADriverContextP, const char *))unpin_native_wrap((void *)va_driverInfoCallback);
++    }
+ 
+     return ctx;
+ }
+@@ -419,10 +441,12 @@
+             struct {
+                 int major;
+                 int minor;
+-            } compatible_versions[VA_MINOR_VERSION + 2];
+-            for (i = 0; i <= VA_MINOR_VERSION; i ++) {
++            } compatible_versions[VA_MINOR_VERSION + 16 + 2];
++            /* unpins: a host's driver may export only a newer minor; the
++               vtables keep padding for it. */
++            for (i = 0; i <= VA_MINOR_VERSION + 16; i ++) {
+                 compatible_versions[i].major = VA_MAJOR_VERSION;
+-                compatible_versions[i].minor = VA_MINOR_VERSION - i;
++                compatible_versions[i].minor = VA_MINOR_VERSION + 16 - i;
+             }
+             compatible_versions[i].major = -1;
+             compatible_versions[i].minor = -1;
+@@ -478,6 +502,10 @@
+                     vaStatus = (*init_func)(ctx);
+ 
+                 if (VA_STATUS_SUCCESS == vaStatus) {
++                    /* in place: the driver reaching them again is let through */
++                    va_wrapForeign(ctx->vtable, sizeof(*ctx->vtable), 0);
++                    va_wrapForeign(ctx->vtable_vpp, sizeof(*ctx->vtable_vpp), 1);
++                    va_wrapForeign(ctx->vtable_prot, sizeof(*ctx->vtable_prot), 1);
+                     CHECK_MAXIMUM(vaStatus, ctx, profiles);
+                     CHECK_MAXIMUM(vaStatus, ctx, entrypoints);
+                     CHECK_MAXIMUM(vaStatus, ctx, attributes);

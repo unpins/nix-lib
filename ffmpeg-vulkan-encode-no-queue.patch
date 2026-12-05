@@ -1,0 +1,16 @@
+Backport of FFmpeg bcbbfb7 (master, 2026-11-07, "avcodec/vulkan_encode:
+return an error if there is no encode queue"); not in 8.1.3 nor nixpkgs.
+err is still 0 here, so h264_vulkan/hevc_vulkan on a device without an encode
+queue report success and segfault in avcodec_open2(). Drop with 8.1.4/8.2.
+
+--- a/libavcodec/vulkan_encode.c	2026-12-04 10:46:17.810568111 -0300
++++ b/libavcodec/vulkan_encode.c	2026-12-04 10:46:25.862248543 -0300
+@@ -813,7 +813,7 @@
+     if (!ctx->qf_enc) {
+         av_log(avctx, AV_LOG_ERROR, "Encoding of %s is not supported by this device\n",
+                avcodec_get_name(avctx->codec_id));
+-        return err;
++        return AVERROR(ENOSYS);
+     }
+ 
+     /* Load all properties */

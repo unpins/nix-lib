@@ -1,0 +1,29 @@
+--- a/libavutil/hwcontext_vulkan.c
++++ b/libavutil/hwcontext_vulkan.c
+@@ -1078,6 +1078,14 @@
+         }
+     }
+ 
++    /* unpins: the driver runs on the host's libc (foreign-dl), and a debug
++       messenger would call back into ours from its threads. */
++    if (mode != FF_VULKAN_DEBUG_NONE) {
++        av_log(ctx, AV_LOG_ERROR, "Vulkan debug modes are not available in this build\n");
++        err = AVERROR(ENOSYS);
++        goto end;
++    }
++
+     /* If mode is VALIDATE or PRINTF, try to find the standard validation layer extension */
+     if ((mode == FF_VULKAN_DEBUG_VALIDATE) ||
+         (mode == FF_VULKAN_DEBUG_PRINTF) ||
+@@ -1132,9 +1140,8 @@
+                 av_log(ctx, AV_LOG_VERBOSE, "Using layer: %s\n", token);
+                 ADD_VAL_TO_LIST(enabled_layers, enabled_layers_count, token);
+ 
+-                /* If debug was not set as an option, force it */
+-                if (!strcmp(layer_standard_validation, token))
+-                    *debug_mode = FF_VULKAN_DEBUG_VALIDATE;
++                /* unpins: no debug messenger (see above); the layer reports
++                   through its own output */
+             } else {
+                 av_log(ctx, AV_LOG_ERROR,
+                        "Layer \"%s\" not supported\n", token);
