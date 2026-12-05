@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Trampolines between native (static musl) and foreign (host libc) code.
 
    Which side a thread is on is read from the canary musl keeps in its TCB

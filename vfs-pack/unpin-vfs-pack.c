@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin-vfs-pack -- build a VFS blob (a .zip whose entries use zstd, method 93)
  * from a directory tree. Build-time tool; not shipped in the final binary.
  *

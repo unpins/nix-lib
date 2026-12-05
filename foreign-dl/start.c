@@ -1,3 +1,8 @@
+/* SPDX-License-Identifier: MIT */
+/* The musl _start below follows musl's crt/crt1.c and arch/<arch>/crt_arch.h:
+ *   Copyright (c) 2005-2020 Rich Felker, et al. -- MIT, same terms as LICENSE.
+ * The glibc one is only the register handoff the ABI fixes for
+ * __libc_start_main, in the shape of glibc's sysdeps/<arch>/start.S. */
 #ifdef UNPIN_GLIBC
 /* csu/start.S in its 2.34+ form: no init/fini, rtld_fini in rdx/x0. */
 #if defined(__x86_64__)

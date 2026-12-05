@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Layout shared by the native core (fdl.c), its trampolines (fdl_tramp.S)
    and the foreign helper (helper.c). The asm uses the FDL_OFF_* numbers;
    fdl.c checks them with _Static_assert. */

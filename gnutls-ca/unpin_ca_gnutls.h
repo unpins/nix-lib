@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * unpins: the CA policy of nix-lib/openssl-ca/ca_fallback.h, for GnuTLS.
  *

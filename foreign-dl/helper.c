@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Foreign helper: a tiny dynamic program the host's own ld.so loads inside
    our process. It hands back the host's dl* and donor threads whose TCBs the
    native side borrows. Built twice (glibc, musl); no strtol, no stdio. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin_zstd.c -- the one translation unit that pulls in zstd.
  *
  * Two ways to supply zstd, chosen at compile time:

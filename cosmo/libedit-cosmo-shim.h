@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Shim for libedit under cosmocc.
  *
  * cosmocc's <termios.h> declares control-character macros as runtime

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * unpin DNS fallback — name-resolution interposition with a UDP + DoH safety net
  * =========================================================================

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin-vfs -- a single-binary virtual filesystem served from an embedded ZIP.
  *
  * One reusable core behind every unpin single-binary that embeds a runtime tree

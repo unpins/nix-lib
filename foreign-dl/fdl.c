@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Foreign dlopen for a static musl binary: loads the host's own ld.so in
    process (through an embedded glibc or musl helper) and calls into the
    libraries it opens on a borrowed host TCB. Linked with the --wrap list

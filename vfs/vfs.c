@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin-vfs core -- see vfs.h.
  *
  * Derived from the proven perl/biber/tcc `vfs_miniz.c` (open/stat/lstat/access

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* unpin_zstd.h -- thin Zstandard shim used by the patched miniz (method 93).
  *
  * miniz never sees <zstd.h>; it only calls these four functions. That keeps the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * unpins: embedded Mozilla roots as a fallback for the host trust store.
  *
