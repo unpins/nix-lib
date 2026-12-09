@@ -380,8 +380,48 @@
               rm -rf "$__stage" "$__vfs_zip"
             '';
           };
+          # What the on-demand sysroot puts into every binary the engine links, as
+          # rows for licenses.nix. Not hashed into the toolchain.
+          runtimeSources = {
+            llvm = {
+              pname = "llvm-runtimes"; inherit version;
+              license = "Apache-2.0 WITH LLVM-exception";
+              src = monorepoSrc;
+              only = [ "compiler-rt/LICENSE.TXT" "compiler-rt/lib/builtins" "libcxx/LICENSE.TXT"
+                       "libcxx/include" "libcxx/src" "libcxxabi" "libunwind" ];
+            };
+            musl = {
+              pname = "musl"; inherit (origPkgs.musl) version src;
+              inherit (muslSrc) patches;
+              license = "MIT";
+            };
+            muslHeaders = {
+              pname = "zig-libc-headers"; inherit (origPkgs.zig_0_16) version src;
+              license = "MIT";
+              # The kernel's headers next to these are interfaces only.
+              only = [ "LICENSE" "lib/libc/musl" "lib/libc/include/generic-musl" ];
+            };
+            bsdHeaders = {
+              pname = "bsd-compat-headers"; version = "1";
+              license = "BSD-3-Clause";
+              srcs = [ bsdCdefsH bsdQueueH bsdTreeH ];
+            };
+            mingw = {
+              pname = "mingw-w64"; inherit (origPkgs.pkgsCross.mingwW64.windows.mingw_w64) version;
+              license = "ZPL-2.1";
+              src = mingwCrtTar;
+              only = [ "COPYING" "COPYING.MinGW-w64" "COPYING.MinGW-w64-runtime" "mingw-w64-crt"
+                       "mingw-w64-headers" "mingw-w64-libraries/winpthreads" ];
+            };
+            mingwZig = {
+              pname = "zig-mingw"; inherit (origPkgs.zig_0_16) version src;
+              license = "MIT";
+              only = [ "LICENSE" "lib/libc/mingw" ];
+            };
+          };
         in
-        embedVfs
+        (drv: drv // { inherit runtimeSources; })
+        (embedVfs
         ((pkgs.stdenv.mkDerivation {
           # The expensive half — hours of static clang. Nothing about the VFS
           # payload may enter this derivation; see `embedVfs` above.
@@ -761,4 +801,4 @@ static cl::SubCommand LinkSub(LinkSubName, "Link LLVM bitcode/IR modules");' \
           '';
 
           meta = commonMeta;
-        }).overrideAttrs (_: { stripAllList = [ "bin" "out" ]; }))
+        }).overrideAttrs (_: { stripAllList = [ "bin" "out" ]; })))

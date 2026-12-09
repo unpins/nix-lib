@@ -185,6 +185,13 @@ let
     if isDarwin then ps.alsa-lib
     else ps.alsa-lib.overrideAttrs (o: {
       buildInputs = (o.buildInputs or [ ]) ++ [ libpulse libpulse.dev ];
+      passthru = (o.passthru or { }) // {
+        unpinComponents = [{
+          inherit (ps.alsa-plugins) pname version src;
+          patches = [ ./alsa-plugins-pulse-unknown-field.patch ];
+          license = ps.alsa-plugins.meta.license;
+        }];
+      };
       # Compile ALSA's configuration tree (alsa.conf, cards/, pcm/, ctl/) into
       # libasound. The default config dir is this derivation's own share/alsa —
       # a store path no user machine has — so every ALSA open (sox's `rec`, and `play`

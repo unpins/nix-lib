@@ -40,6 +40,14 @@ in
 {
   autoWire = "static";
   apply = pkgs: pkgs.gnutls.overrideAttrs (o: {
+    passthru = (o.passthru or { }) // {
+      unpinComponents = (o.passthru.unpinComponents or [ ])
+        ++ [ (import ../openssl-ca/license-row.nix) ];
+      unpinPatches = [
+        ../gnutls-ca/certs.patch ../gnutls-ca/unpin_ca_gnutls.h (pathsHeader pkgs)
+        ../openssl-ca/der-header.pl
+      ];
+    };
     patches = builtins.filter (p: baseNameOf p != "nix-ssl-cert-file.patch")
       (o.patches or [ ]);
     postPatch = (o.postPatch or "") + ''

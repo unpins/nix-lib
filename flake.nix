@@ -1969,6 +1969,13 @@ EOF
         # (-Werror,-Wnull-character). Non-engine builds compiled it fine and
         # deleted it anyway, so the stub costs them nothing.
         retargetOpenssl = sslDir: oa: {
+          passthru = (oa.passthru or { }) // {
+            unpinComponents = [ (import ./openssl-ca/license-row.nix) ];
+            unpinPatches = [
+              ./openssl-ca/by_file.patch ./openssl-ca/by_dir.patch
+              ./openssl-ca/ca_fallback.h ./openssl-ca/der-header.pl
+            ];
+          };
           configureFlags = builtins.filter (f: f != "no-ct") (oa.configureFlags or [ ]);
           buildFlags = (oa.buildFlags or [ ]) ++ [
             "OPENSSLDIR=${sslDir}"
@@ -2752,6 +2759,61 @@ EOF
         withRuntimeData = pkgs: { primary, stage }: drv:
           withUnpinEmbed pkgs { inherit primary; runtimeStage = stage; } drv;
 
+        # Not `licenses`: packages merge this set over nixpkgs' lib.
+        componentLicenses = import ./licenses.nix { inherit (nixpkgs) lib; };
+
+        # Code every binary links without naming it in buildInputs: the engine's
+        # libc and compiler runtimes, and what nix-lib itself compiles in.
+        licenseBaseRows = pkgs: isCosmo:
+          let
+            host = pkgs.stdenv.hostPlatform;
+            rt = (unpinToolchain pkgs.stdenv.buildPlatform.system).runtimeSources;
+            b = pkgs.buildPackages;
+          in
+          [
+            { pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ]; }
+            # The versions vendored in vfs/, not nixpkgs'.
+            {
+              pname = "zstd-decoder"; version = "1.5.7"; license = "BSD-3-Clause"; only = [ "LICENSE" ];
+              src = b.fetchFromGitHub {
+                owner = "facebook"; repo = "zstd"; rev = "v1.5.7";
+                hash = "sha256-tNFWIT9ydfozB8dWcmTMuZLCQmQudTFJIkSr0aG7S44=";
+              };
+            }
+            {
+              pname = "miniz"; version = "3.0.2"; license = "MIT"; only = [ "LICENSE" ];
+              srcs = [
+                (b.fetchurl {
+                  url = "https://github.com/richgel999/miniz/releases/download/3.0.2/miniz-3.0.2.zip";
+                  hash = "sha256-raONsLcDpW091tV7+EqcXWZJIdhw2P6k2xU5eftTMsU=";
+                })
+                ./vfs/miniz.c
+                ./vfs/miniz.h
+              ];
+            }
+          ]
+          ++ (if isCosmo then [ (cosmoStdenv b).licenseRow ] else [ rt.llvm ])
+          ++ nixpkgs.lib.optionals (host.isLinux && !isCosmo) [ rt.musl rt.muslHeaders rt.bsdHeaders ]
+          ++ nixpkgs.lib.optionals (host.isWindows && !isCosmo) [ rt.mingw rt.mingwZig ];
+
+        # rust-overlay carries every release, nixpkgs' rustc (darwin) included.
+        rustStdRow = pkgs: version:
+          let rust = (rust-overlay.lib.mkRustBin { } pkgs.buildPackages).stable.${version}; in {
+            pname = "rust-std";
+            inherit version;
+            license = "MIT OR Apache-2.0";
+            inherit (rust.rust-src) src;
+            only = [ "LICENSE-MIT" "LICENSE-APACHE" ];
+            texts = [ "${rust.rustc}/share/doc/rust/COPYRIGHT-library.html" ];
+          };
+
+        licenseTree = pkgs: licenseTreeFor { inherit pkgs; cosmo = pkgs.stdenv.hostPlatform.isCosmo or false; };
+        licenseTreeFor = { pkgs, cosmo }: name: roots:
+          componentLicenses.tree pkgs name
+            (componentLicenses.components
+              { rustStd = rustStdRow pkgs; inherit (pkgs.buildPackages) fetchurl; }
+              roots (licenseBaseRows pkgs cosmo));
+
         # glibc's default thread stack, and musl's ceiling for PT_GNU_STACK.
         linuxThreadStack = 8388608;
 
@@ -2790,6 +2852,7 @@ EOF
           , manRoot ? null
           , manFallback ? null
           , runtimeStage ? null
+          , licenses ? null         # a `licenseTree` to embed
           , stripCmd ? null
           , cosmoSymtabTrim ? false
           , stackSize ? null        # linux ELF only: raise the primary's
@@ -2867,7 +2930,8 @@ EOF
               passthru = (base.passthru or { })
                 // nixpkgs.lib.optionalAttrs (base ? module) { inherit (base) module; }
                 // nixpkgs.lib.optionalAttrs (base ? version) { inherit (base) version; }
-                // nixpkgs.lib.optionalAttrs (base ? pname) { inherit (base) pname; };
+                // nixpkgs.lib.optionalAttrs (base ? pname) { inherit (base) pname; }
+                // nixpkgs.lib.optionalAttrs (licenses != null) { inherit licenses; };
               # Carry upstream meta (license/description) but pin outputsToInstall to
               # this runCommand's single `out` — base.meta lists the multi-output
               # openssl's `[bin man …]`, which `nix build` would otherwise try to
@@ -3037,7 +3101,9 @@ EOF
                 manEnabled = man;
                 inherit manRoot manFallback runtimeStage;
                 manCandidates = [ ''"${manOut}"'' ''"${binOut}"'' ''"${outOut}"'' ];
-              }}
+              }}${nixpkgs.lib.optionalString (licenses != null) ''
+
+              cp -r --no-preserve=mode ${licenses}/. "$__unpin_stage/"''}
 
               if [ -n "$(find "$__unpin_stage" -mindepth 1 \( -type f -o -type l \) -print -quit)" ]; then
                 for __unpin_b in "''${__unpin_bins[@]}"; do
@@ -4348,6 +4414,7 @@ CBODY
           , modules                  # [ multicallModule manifest, … ]
           , nameOverrides ? { }      # { oldName = newName; } collision fixes
           , defaultApplet ? null     # applet name to run bare (null = list)
+          , embedLicenses ? false
           , toolchain ? unpinToolchain pkgs.stdenv.buildPlatform.system
           , target ? pkgs.pkgsStatic.stdenv.hostPlatform.config
           }:
@@ -4728,6 +4795,8 @@ CBODY
             man = combinedMan != null;
             manRoot = combinedMan;
             inherit removeReferences;
+            licenses = if !embedLicenses then null
+              else licenseTreeFor { inherit pkgs; cosmo = cosmoMode; } name (nixpkgs.lib.concatMap (m: m.components) modules);
             stripCmd = ":";
             stackSize =
               if !cosmoMode && pkgs.stdenv.hostPlatform.isLinux then linuxThreadStack else null;
@@ -5531,6 +5600,7 @@ CBODY
           , windowsCosmo ? false
           , linuxOnly ? false
           , own_software ? false
+          , embedLicenses ? false    # license texts and source list in the ZIP
           # Embed the package's own man pages into the binary via `withMan`
           # (as `unpin/man/*` ZIP entries), so `unpin man <pkg>` works offline with
           # no companion asset. Default-on across the catalog: packages with no
@@ -5927,6 +5997,8 @@ CBODY
             # the property to keep, not a coincidence to rely on.
             bitcodeManifest = { drv, programs, pkgs }: {
               package = name;
+              # The real build: the mega link itself has no inputs to walk.
+              components = [ drv ];
               # ONE module.bc, with internalArchives already folded in.
               moduleFormat = "bitcode";
               moduleArchive = "${drv.module}/lib/module.bc";
@@ -6172,6 +6244,7 @@ CBODY
                     ''
                     else {
                       package = h.package;
+                      components = [ drv ];
                       moduleFormat = "bitcode";
                       moduleArchive = "${drv.module}/lib/module.bc";
                       nativeArchive = "${drv.module}/lib/module_native.a";
@@ -6201,8 +6274,11 @@ CBODY
                 # (which also embeds via unpinEmbedWrap). The only remaining legacy
                 # branch is a not-yet-migrated flake that still embeds in its own
                 # build (passthru.unpinEmbedsMan) — kept working during the migration.
-                useEmbedWrap = !selfFold && !(base.unpinEmbedsMan or false)
-                  && (embedMan || runtimeEmbedNative != null);
+                useEmbedWrap = !selfFold
+                  && (if base.unpinEmbedsMan or false
+                      then embedLicenses && throw "${name}: embedLicenses needs the man pages left to unpinEmbedWrap, not withMan"
+                      else true)
+                  && (embedMan || runtimeEmbedNative != null || embedLicenses);
                 # The aliases the shipped binary advertises to `unpin install`.
                 # Declared ONCE, in `multicall.programs` (already platform-filtered
                 # into mcPrograms above) — declaring them a second time inside
@@ -6220,6 +6296,7 @@ CBODY
                 nativeEmbedOpts = { primary = binName; man = embedMan; removeReferences = removeReferences ++ (if multicall == null then [ ] else multicall.removeReferences or [ ]); }
                   // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { stackSize = linuxThreadStack; }
                   // nixpkgs.lib.optionalAttrs (binName != name) { compatLinks = [ name ]; }
+                  // nixpkgs.lib.optionalAttrs embedLicenses { licenses = licenseTree pkgs name [ base ]; }
                   // nixpkgs.lib.optionalAttrs (declaredAliases != [ ]) { aliases = declaredAliases; }
                   # engPkgs, not the base set: this is a PACKAGE callback, and it
                   # must see the same scope the package's own `build` saw. vim
@@ -6273,7 +6350,7 @@ CBODY
                     ''
                   else if builtins.elem dp appletNames then dp else null;
                 selfFolded = mkMegaMulticall {
-                  inherit pkgs name binName;
+                  inherit pkgs name binName embedLicenses;
                   modules = [ multicallManifest ];
                   defaultApplet = selfFoldDefault;
                 };
@@ -6578,6 +6655,12 @@ CBODY
               removeReferences = removeReferences
                 ++ (if multicall == null then [ ] else multicall.removeReferences or [ ]);
             } // nixpkgs.lib.optionalAttrs (binName != name) { compatLinks = [ name ]; }
+              // nixpkgs.lib.optionalAttrs embedLicenses {
+                licenses = licenseTree
+                  (if windowsForEmbed.stdenv.hostPlatform.isCosmo or false
+                   then cosmoStaticCross windowsPkgs else windowsPkgs.pkgsCross.mingwW64)
+                  name [ windowsForEmbed ];
+              }
               // nixpkgs.lib.optionalAttrs (windowsDeclaredAliases != [ ]) { aliases = windowsDeclaredAliases; }
               # windowsEnginePkgs, the exact windows twin of the native
               # `runtimeEmbedNative engPkgs`: the BUILD-HOST root, with only the
@@ -6618,6 +6701,8 @@ CBODY
                 throw ''
                   ${name}: the windows artifact announces ${toString (builtins.length windowsPrograms)} programs but nothing folds them.
                 ''
+              else if embedLicenses && windowsBase.unpinEmbedsMan or false
+              then throw "${name}: embedLicenses needs the windows man pages left to unpinEmbedWrap, not withMan"
               # Un-migrated flake that still embeds in its own windowsBuild keeps the
               # legacy in-build embed + strippedOrJoined (deleted post-migration).
               else if windowsBase.unpinEmbedsMan or false
@@ -6636,6 +6721,7 @@ CBODY
               let entry = "unpin__${sanCSym name}__${sanCSym multicallCosmo.program}_main";
               in {
                 moduleFormat = "cosmo-elf";
+                components = [ windowsForEmbed ];
                 moduleObjs = "${windowsForEmbed.module}/objs";
                 appletDir = "${windowsForEmbed.module}/applet";
                 gnulibDir = "${windowsForEmbed.module}/gnulib";
@@ -6673,6 +6759,7 @@ CBODY
                 in
                 {
                   package = h.package;
+                  components = [ drv ];
                   moduleFormat = "bitcode";
                   moduleArchive = "${drv.module}/lib/module.bc";
                   nativeArchive = "${drv.module}/lib/module_native.a";
@@ -6751,7 +6838,7 @@ CBODY
               '';
             windowsSelfFolded = mkMegaMulticall {
               pkgs = windowsPkgs.pkgsCross.mingwW64;
-              inherit name;
+              inherit name embedLicenses;
               modules = [ (windowsMulticallManifest // { manRoot = windowsSelfFoldMan; }) ];
               defaultApplet = windowsSelfFoldDefault;
             };

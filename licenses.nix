@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: MIT
+# License texts and source list of a shipped binary, embedded as
+# `unpin/licenses/{index,texts}` and `unpin/sources`.
+#
+# A component is a derivation whose code is in the binary, or a plain
+# { pname; version; license; src; patches; only; texts; } row. Code the
+# buildInputs walk cannot see (an archive taken by path, a second source, embedded
+# data) is declared by whoever adds it, in `passthru.unpinComponents`; a change our
+# postPatch makes to the component itself, in `passthru.unpinPatches`.
+{ lib }:
+let
+  isDrv = d: builtins.isAttrs d && d ? outPath && d ? drvPath;
+
+  # By pname.
+  #   skip   a tool or test library that dependencies list as an input; a package
+  #          that ships it is a root and is never skipped
+  #   license  what the source says, where nixpkgs' meta is missing or wrong
+  #   texts  extra glob patterns for the license search
+  #   acknowledge  sentences its license wants shown, where they are not quoted whole
+  #          in the text
+  #   patches  version -> fetchurl arguments of what nixpkgs' postPatch applies by path
+  overrides = import ./licenses-overrides.nix;
+
+  # nixpkgs.lib.licenses values, a list of them, or an SPDX string.
+  spdxOf = l:
+    if builtins.isList l then lib.unique (builtins.concatMap spdxOf l)
+    else if builtins.isString l then [ l ]
+    else if l ? licenses then spdxOf l.licenses
+    else if builtins.isAttrs l then [ (l.spdxId or l.shortName or l.fullName or "unknown") ]
+    else [ ];
+
+  # mkEngineRust appends the cargo target.
+  pnameOf = d: lib.removeSuffix "-${d.rustTarget or "?"}" (d.pname or (lib.getName d));
+
+  # importCargoLock's result is links to unpacked crates: list each download.
+  # It does not say where a git crate came from, so the package declares that one.
+  lockCrates = fetchurl: d:
+    let
+      deps = d.cargoDeps;
+      lock = fromTOML (deps.lockFileContents or (builtins.readFile deps.lockFile));
+      declared = map pnameOf (d.unpinComponents or [ ]);
+      crate = p:
+        if lib.hasPrefix "git+" p.source then
+          if builtins.elem p.name declared then [ ]
+          else throw "${d.name}: git crate ${p.name} is not in passthru.unpinComponents"
+        else [ (fetchurl {
+          name = "crate-${p.name}-${p.version}.tar.gz";
+          url = "https://static.crates.io/crates/${p.name}/${p.version}/download";
+          sha256 = p.checksum;
+        }) ];
+    in lib.concatMap crate (builtins.filter (p: p ? source) lock.package);
+
+  # The version of the rustc that built `d`, whose std is in its code.
+  rustcOf = d:
+    lib.findFirst (v: v != null) (throw "${d.name}: cargoDeps, but no rustc in nativeBuildInputs")
+      (map (i:
+        let m = builtins.match "(.*-)?rust(c|c-wrapper|-minimal|-default)-([0-9.]+)" (i.name or "");
+        in if m == null then null else lib.last m)
+        (builtins.filter builtins.isAttrs (lib.flatten (d.nativeBuildInputs or [ ]))));
+
+  walk = rustStd: roots:
+    let
+      item = d: {
+        # One entry per derivation, whichever output named it.
+        key = if isDrv d then builtins.unsafeDiscardStringContext d.drvPath
+              else "row:${d.pname}-${d.version}";
+        val = d;
+      };
+      usable = d: d != null && builtins.isAttrs d && (isDrv d || d ? pname);
+      # `skip` is about inputs: what is declared is in the binary.
+      linked = d: usable d && !((overrides.${pnameOf d} or { }).skip or false);
+    in
+    map (i: i.val) (builtins.genericClosure {
+      startSet = map item (builtins.filter usable roots);
+      operator = i: map item (
+        (if isDrv i.val
+         then builtins.filter linked
+           (lib.flatten [ (i.val.buildInputs or [ ]) (i.val.propagatedBuildInputs or [ ]) ])
+         else [ ])
+        ++ lib.optional ((i.val.cargoDeps or null) != null) (rustStd (rustcOf i.val))
+        ++ builtins.filter usable (i.val.unpinComponents or [ ]));
+    });
+
+  rowOf = fetchurl: d:
+    let cargo = d.cargoDeps or null; in {
+      pname = pnameOf d;
+      version = toString (d.version or (lib.getVersion d));
+      license = (overrides.${pnameOf d} or { }).license or (spdxOf (d.meta.license or d.license or [ ]));
+      sources = builtins.filter (s: s != null && s != "")
+        (lib.toList (d.src or [ ]) ++ lib.toList (d.srcs or [ ]));
+      patches = builtins.filter (p: p != null) (lib.toList (d.patches or [ ]))
+        ++ (d.unpinPatches or [ ])
+        ++ map fetchurl (((overrides.${pnameOf d} or { }).patches or (_: [ ])) d.version);
+      # fetchCargoVendor's result is input-addressed; its staging is the download.
+      crates =
+        if cargo == null then [ ]
+        else if cargo ? lockFile || cargo ? lockFileContents then lockCrates fetchurl d
+        else [ (cargo.vendorStaging or cargo) ];
+      only = d.only or [ ];
+      texts = d.texts or [ ];
+    };
+  hasCode = r: r.sources != [ ] || r.texts != [ ];
+
+  harvest = pkgs: r:
+    let b = pkgs.buildPackages; in
+    b.runCommand "license-${lib.strings.sanitizeDerivationName r.pname}-${r.version}"
+      {
+        nativeBuildInputs = [ b.python3Minimal b.libarchive ];
+        preferLocalBuild = false;
+        row = builtins.toJSON {
+          inherit (r) pname version license only;
+          sources = map (s: "${s}") r.sources;
+          patches = map (s: "${s}") r.patches;
+          crates = map (s: "${s}") r.crates;
+          texts = map (s: "${s}") r.texts;
+          acknowledge = (overrides.${r.pname} or { }).acknowledge or [ ];
+          globs = (overrides.${r.pname} or { }).texts or [ ];
+        };
+        passAsFile = [ "row" ];
+        spdx = "${b.spdx-license-list-data.text}/text";
+      } ''
+      python3 ${./mklicense.py} component "$rowPath" "$spdx" "$out"
+    '';
+in
+{
+  # rustStd: rustc version -> the standard library's row.
+  # roots: the package's own builds; base: rows every binary gets. A root with
+  # neither a source nor declared components is a wrapper (runCommand, symlinkJoin)
+  # whose walk finds nothing.
+  components = { rustStd, fetchurl }: roots: base:
+    let
+      empty = builtins.filter
+        (d: !(hasCode (rowOf fetchurl d)) && (d.unpinComponents or [ ]) == [ ]) roots;
+      rows = builtins.filter hasCode (map (rowOf fetchurl) (walk rustStd (roots ++ base)));
+    in
+    if roots == [ ] || empty != [ ]
+    then throw "no license components in: ${toString (map (d: d.name) empty)}; declare them in passthru.unpinComponents"
+    else
+    # The native and the folded build of one package are two derivations with
+    # the same source: one row.
+    lib.sort (a: b: a.pname < b.pname) (lib.unique rows);
+
+  # The tree unpinEmbedWrap stages.
+  tree = pkgs: name: rows:
+    pkgs.buildPackages.runCommand "${name}-licenses"
+      {
+        nativeBuildInputs = [ pkgs.buildPackages.python3Minimal ];
+        passthru.components = map (r: "${r.pname}-${r.version}") rows;
+        passthru.rows = rows;
+        # What has to be in the cache for `unpin source`.
+        passthru.sources = lib.concatMap (r: r.sources ++ r.patches ++ r.crates) rows;
+      } ''
+      python3 ${./mklicense.py} merge "$out" ${lib.concatMapStringsSep " " (r: "${harvest pkgs r}") rows}
+    '';
+}

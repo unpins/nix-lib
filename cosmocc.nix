@@ -66,6 +66,33 @@ let
       "private.h" = "sha256-wxo0bQWnO/yOfoU85XVlZUNmJZvPDGrDZmeTWIqRS50=";
     };
 
+  # What libcosmo.a, libcxx.a and the APE loader are built from, as a row for
+  # licenses.nix: cosmocc.zip has no sources. `only` follows COSMOPOLITAN in the
+  # tree's Makefile, plus libc++. The driver links -nostdlib, so no libgcc.
+  licenseRow = {
+    pname = "cosmopolitan";
+    inherit version;
+    license = "ISC";
+    src = pkgs.fetchFromGitHub {
+      owner = "jart";
+      repo = "cosmopolitan";
+      rev = version;
+      hash = "sha256-NaWQK7SkqS3rrGG95dEjq8ptXogYU4bNndoXPU2rXnM=";
+    };
+    patches = [
+      ./cosmocc-wine-fix/wine-fixed-addr-leak.patch
+      ./cosmocc-tz-fix/tz-windows-fix.patch
+      ./cosmocc-scanf-fix/vcscanf-scanset.patch
+      ./cosmocc-path-ext-fix/commandv-windows-exe.patch
+      ./cosmocc-exit-fix/cosmo-exit-code.patch
+    ];
+    only = [ "LICENSE" "ape" "ctl" "dsp" "libc" "net/http" "tool/args" ]
+      ++ map (d: "third_party/${d}") [
+        "compiler_rt" "dlmalloc" "double-conversion" "gdtoa" "getopt" "libcxx"
+        "libcxxabi" "libunwind" "musl" "nsync" "openmp" "puff" "regex" "tz" "xed" "zlib"
+      ];
+  };
+
   # See docs/platforms/cosmocc.md for why dontPatchELF / dontStrip / etc. are
   # required on APE polyglots.
   cosmocc = pkgs.stdenvNoCC.mkDerivation {
@@ -435,6 +462,7 @@ cosmoStdenv // {
     cosmoCCUnwrapped
     cosmoBintoolsUnwrapped
     mkCrossWiring
+    licenseRow
     version
     ;
   platformBits = cosmocc.passthru.apelinkPlatformBits;
