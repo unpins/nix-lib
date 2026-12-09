@@ -579,7 +579,8 @@ rec {
   # librsvg → pango → cairo (CoreText/CoreGraphics/ImageIO); glib's gio, which
   # reaches the macOS type and handler database (CoreServices), enumerates
   # mounts through DiskArbitration, and posts notifications through
-  # Foundation/AppKit; IOKit for libdvdcss's DVD drive access (under dvdread);
+  # Foundation/AppKit; IOKit, added for the libdvdcss we no longer link: drop
+  # it once a Mac link proves nothing else wants it;
   # whisper's CoreML encoder and, on Apple silicon, its Metal backend;
   # and CoreFoundation/CoreImage under those. glib arrives
   # even though ffmpeg never links it directly — librsvg is a Rust `staticlib`
@@ -809,13 +810,13 @@ rec {
           export PATH="$TMPDIR/bcc:$PATH"
         '';
       });
-      # macOS: libdvdcss reads the drive through IOKit, which its .pc leaves out.
-      libdvdcss = if !prev.stdenv.hostPlatform.isDarwin then prev.libdvdcss else
-        prev.libdvdcss.overrideAttrs (o: {
-          postFixup = (o.postFixup or "") + ''
-            echo 'Libs.private: -framework IOKit -framework CoreFoundation' >> $out/lib/pkgconfig/libdvdcss.pc
-          '';
-        });
+      # libdvdcss (CSS decryption) is not distributed, a legal choice. Upstream's
+      # own fallback stays: dlopen one the user installed.
+      libdvdread = prev.libdvdread.overrideAttrs (o: {
+        buildInputs = [ ];
+        propagatedBuildInputs = [ ]; # pkgsStatic copies buildInputs here
+        mesonFlags = map (f: if f == "-Dlibdvdcss=enabled" then "-Dlibdvdcss=disabled" else f) o.mesonFlags;
+      });
       # The bundled SHA-1 (websocket) shares sha1_init with libssh's.
       zeromq = prev.zeromq.overrideAttrs (o: {
         env = (o.env or { }) // {
