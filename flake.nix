@@ -2762,24 +2762,22 @@ EOF
         # Not `licenses`: packages merge this set over nixpkgs' lib.
         componentLicenses = import ./licenses.nix { inherit (nixpkgs) lib; };
 
-        # Code every binary links without naming it in buildInputs: the engine's
-        # libc and compiler runtimes, and what nix-lib itself compiles in.
-        licenseBaseRows = pkgs: isCosmo:
-          let
-            host = pkgs.stdenv.hostPlatform;
-            rt = (unpinToolchain pkgs.stdenv.buildPlatform.system).runtimeSources;
-            b = pkgs.buildPackages;
-          in
-          [
-            { pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ]; }
-            # The versions vendored in vfs/, not nixpkgs'.
-            {
-              pname = "zstd-decoder"; version = "1.5.7"; license = "BSD-3-Clause"; only = [ "LICENSE" ];
-              src = b.fetchFromGitHub {
-                owner = "facebook"; repo = "zstd"; rev = "v1.5.7";
-                hash = "sha256-tNFWIT9ydfozB8dWcmTMuZLCQmQudTFJIkSr0aG7S44=";
-              };
-            }
+        # The zstd decoder vendored in vfs/, and in the engine musl's squashfs layer.
+        zstdDecoderRow = b: {
+          pname = "zstd-decoder"; version = "1.5.7"; license = "BSD-3-Clause"; only = [ "LICENSE" ];
+          src = b.fetchFromGitHub {
+            owner = "facebook"; repo = "zstd"; rev = "v1.5.7";
+            hash = "sha256-tNFWIT9ydfozB8dWcmTMuZLCQmQudTFJIkSr0aG7S44=";
+          };
+        };
+
+        # What a build that compiles vfsCore in carries. The license walk finds
+        # one that copies vfsCore into its source; a package that links vfs/
+        # from a separate object derivation declares these in
+        # passthru.unpinComponents.
+        vfsLicenseRows = pkgs:
+          let b = pkgs.buildPackages; in [
+            (zstdDecoderRow b)
             {
               pname = "miniz"; version = "3.0.2"; license = "MIT"; only = [ "LICENSE" ];
               srcs = [
@@ -2791,9 +2789,21 @@ EOF
                 ./vfs/miniz.h
               ];
             }
+          ];
+
+        # Code every binary links without naming it in buildInputs: the engine's
+        # libc and compiler runtimes, and what nix-lib itself compiles in.
+        licenseBaseRows = pkgs: isCosmo:
+          let
+            host = pkgs.stdenv.hostPlatform;
+            rt = (unpinToolchain pkgs.stdenv.buildPlatform.system).runtimeSources;
+            b = pkgs.buildPackages;
+          in
+          [
+            { pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ]; }
           ]
           ++ (if isCosmo then [ (cosmoStdenv b).licenseRow ] else [ rt.llvm ])
-          ++ nixpkgs.lib.optionals (host.isLinux && !isCosmo) [ rt.musl rt.muslHeaders rt.bsdHeaders ]
+          ++ nixpkgs.lib.optionals (host.isLinux && !isCosmo) [ rt.musl rt.muslHeaders rt.bsdHeaders (zstdDecoderRow b) ]
           ++ nixpkgs.lib.optionals (host.isWindows && !isCosmo) [ rt.mingw rt.mingwZig ];
 
         # rust-overlay carries every release, nixpkgs' rustc (darwin) included.
@@ -2811,7 +2821,11 @@ EOF
         licenseTreeFor = { pkgs, cosmo }: name: roots:
           componentLicenses.tree pkgs name
             (componentLicenses.components
-              { rustStd = rustStdRow pkgs; inherit (pkgs.buildPackages) fetchurl; }
+              {
+                rustStd = rustStdRow pkgs;
+                inherit (pkgs.buildPackages) fetchurl;
+                vfs = { path = builtins.unsafeDiscardStringContext "${vfsCore}"; rows = vfsLicenseRows pkgs; };
+              }
               roots (licenseBaseRows pkgs cosmo));
 
         # glibc's default thread stack, and musl's ceiling for PT_GNU_STACK.
