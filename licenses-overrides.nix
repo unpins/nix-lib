@@ -9,6 +9,8 @@ let skip = { skip = true; }; in
   # Apple's dns*.c (APSL-2.0, not allowed in a GPL program) is not linked.
   libresolv.license = [ "ISC" "BSD-3-Clause" "BSD-2-Clause" ];
   busybox-w32-for-git.license = [ "GPL-2.0-only" ];
+  # The MIT text is in the README and the POD, not in a license file.
+  Encode-HanExtra.texts = [ "README" ];
 
   # The license asks for the sentence with the year filled in.
   freetype.acknowledge = [
@@ -30,6 +32,7 @@ let skip = { skip = true; }; in
   bash-interactive = skip;
   check = skip;
   cmocka = skip;
+  docbook-xml = skip;
   docbook-xsl-nons = skip;
   gnum4 = skip;
   gtest = skip;
