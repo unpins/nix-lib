@@ -7011,6 +7011,27 @@ CBODY
               "x86_64-v4" = "x86-64-v4";
             });
 
+            # `.#packages.aarch64-linux."linux-armv7l"` with its test suites ON,
+            # for an aarch64 host whose CPU runs AArch32 at EL0 (Cortex-A710 does;
+            # the CI runner's Neoverse V3 does not: `Exec format error`). nixpkgs
+            # gates doCheck on buildPlatform.canExecute, which says no for
+            # aarch64 → armv7l because AArch32 is optional in ARMv8; widen it on
+            # the build platform only, so aarch64-native drvs (the engine) stay
+            # shared. The armv7l drvs differ from CI's — a local check, never
+            # cached. Flat like `cross`: `nix build .#checkCross.armv7l` on such
+            # a host (an aarch64-linux builder that can't run AArch32 fails the
+            # checks instead of skipping them).
+            checkCross = let
+              build = nixpkgs.lib.systems.elaborate "aarch64-linux";
+            in nixpkgs.lib.optionalAttrs nativeBuild {
+              armv7l = crossPkg "checkCross-armv7l" (import nixpkgs {
+                localSystem = build // {
+                  canExecute = p: build.canExecute p || p.parsed.cpu.name == "armv7l";
+                };
+                crossSystem = { config = "armv7l-unknown-linux-musleabihf"; };
+              });
+            };
+
             # Read by unpins/action-build to drive CI config.
             manifest = {
               inherit name own_software nativeBuild;
