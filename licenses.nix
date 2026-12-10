@@ -111,6 +111,7 @@ let
   # Where a source came from; "" for a file kept in a tree (nixpkgs, nix-lib).
   upstreamOf = s:
     if !(builtins.isAttrs s) then ""
+    else if s ? resolvedUrl then s.resolvedUrl
     else if (s.urls or [ ]) != [ ] then builtins.head s.urls
     else if s ? url then s.url + lib.optionalString (s ? rev) "@${s.rev}"
     else "";
