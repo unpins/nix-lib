@@ -4,6 +4,7 @@
 
   mklicense.py component <row.json> <spdx text dir> <out>
   mklicense.py merge <out> <component out>...
+  mklicense.py notice <out> <component out>...
 
 Stdlib only, runs under python3Minimal. Archives are unpacked by bsdtar."""
 import fnmatch, hashlib, html, json, os, re, shutil, stat, struct, subprocess, sys, tempfile, tomllib
@@ -142,9 +143,16 @@ def is_license(rel):
     return bool(LICENSE.search(name)) and not MANPAGE.search(name)
 
 
+# A run of line comments, blank lines between them included; `#` is a comment
+# unless it starts a C preprocessor directive.
+COMMENT_LINE = (r"^[ \t]*(?://|;|#(?![ \t]*(?:if|ifdef|ifndef|else|elif|endif|define|undef"
+                r"|include|import|pragma|error|warning|line)\b))[^\n]*\n")
+LINES = f"{COMMENT_LINE}(?:(?:[ \\t]*\\n)*{COMMENT_LINE})*"
+
+
 def grants(text):
     """(copyright lines, grant) of each comment block that carries both."""
-    for m in re.finditer(r"/\*.*?\*/|(?:^[ \t]*(?://|[#;]).*\n)+", text, re.S | re.M):
+    for m in re.finditer(r"/\*.*?\*/|" + LINES, text, re.S | re.M):
         block = m.group(0)
         if not (GRANT.search(block) and re.search("copyright", block, re.I)):
             continue
@@ -231,10 +239,11 @@ def component(row_path, spdx_dir, out):
             f.write(text)
         texts.append((i, re.sub(r"[^\x20-\x7e]", "_", name)))
 
+    upstream = iter(row["upstream"])
     for kind in ("sources", "patches", "crates"):
         for p in row[kind]:
             h, size = nar_hash(p)
-            sources.append((kind, store_name(p), size, h))
+            sources.append((kind, store_name(p), size, h, next(upstream)))
     for p in row["texts"]:
         if p.endswith(".html"):
             with open(p, encoding="utf-8") as f:
@@ -313,16 +322,20 @@ def component(row_path, spdx_dir, out):
                    "texts": texts, "sources": sources, "acknowledge": list(dict.fromkeys(acks))}, f)
 
 
-def merge(out, parts):
-    lic = f"{out}/unpin/licenses"
-    os.makedirs(lic)
+def load(parts):
     rows = []
     for part in parts:
         with open(f"{part}/row.json") as f:
             rows.append((part, json.load(f)))
     # The same sentence comes with different line breaks and quoting.
     acks = {flat(a): a for _, r in rows for a in r["acknowledge"]}
-    notice = NOTICE + "".join(f"\n{a}\n" for a in sorted(acks.values()))
+    return rows, NOTICE + "".join(f"\n{a}\n" for a in sorted(acks.values()))
+
+
+def merge(out, parts):
+    lic = f"{out}/unpin/licenses"
+    os.makedirs(lic)
+    rows, notice = load(parts)
     blob = bytearray(notice.encode())
     index, sources, at = [f"notice\t0\t{len(blob)}"], [], {}
     for part, r in rows:
@@ -337,7 +350,7 @@ def merge(out, parts):
         if r["sources"]:
             sources.append(f"component\t{r['name']}\t{r['version']}")
             kinds = {"sources": "source", "patches": "patch", "crates": "crates"}
-            sources += [f"{kinds[k]}\t{n}\t{s}\t{h}" for k, n, s, h in r["sources"]]
+            sources += [f"{kinds[k]}\t{n}\t{s}\t{h}" for k, n, s, h, _ in r["sources"]]
     # One entry for all texts: they repeat each other, and the ZIP compresses
     # each entry alone.
     with open(f"{lic}/texts", "wb") as f:
@@ -351,7 +364,30 @@ def merge(out, parts):
         sys.exit(f"license texts too big: {len(blob)} bytes")
 
 
-if sys.argv[1] == "component":
-    component(*sys.argv[2:5])
+def notice(out, parts):
+    """The same content for the release's notice file, with the upstream URLs."""
+    rows, text = load(parts)
+    components, texts = [], {}
+    for part, r in rows:
+        for i, _ in r["texts"]:
+            if i not in texts:
+                with open(f"{part}/texts/{i}", encoding="utf-8") as f:
+                    texts[i] = f.read()
+        components.append({
+            "name": r["name"], "version": r["version"], "license": r["license"],
+            "texts": r["texts"],
+            "sources": [{"kind": k, "name": n, "size": s, "sha256": h, "upstream": u}
+                        for k, n, s, h, u in r["sources"]]})
+    os.makedirs(out)
+    with open(f"{out}/notice.json", "w", encoding="utf-8") as f:
+        json.dump({"notice": text, "components": components, "texts": texts}, f,
+                  ensure_ascii=False, indent=1)
+
+
+cmd, args = sys.argv[1], sys.argv[2:]
+if cmd == "component":
+    component(*args[:3])
+elif cmd == "merge":
+    merge(args[0], args[1:])
 else:
-    merge(sys.argv[2], sys.argv[3:])
+    notice(args[0], args[1:])

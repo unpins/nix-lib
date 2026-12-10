@@ -108,6 +108,13 @@ let
     };
   hasCode = r: r.sources != [ ] || r.texts != [ ];
 
+  # Where a source came from; "" for a file kept in a tree (nixpkgs, nix-lib).
+  upstreamOf = s:
+    if !(builtins.isAttrs s) then ""
+    else if (s.urls or [ ]) != [ ] then builtins.head s.urls
+    else if s ? url then s.url + lib.optionalString (s ? rev) "@${s.rev}"
+    else "";
+
   harvest = pkgs: r:
     let b = pkgs.buildPackages; in
     b.runCommand "license-${lib.strings.sanitizeDerivationName r.pname}-${r.version}"
@@ -120,6 +127,7 @@ let
           patches = map (s: "${s}") r.patches;
           crates = map (s: "${s}") r.crates;
           texts = map (s: "${s}") r.texts;
+          upstream = map upstreamOf (r.sources ++ r.patches ++ r.crates);
           acknowledge = (overrides.${r.pname} or { }).acknowledge or [ ];
           globs = (overrides.${r.pname} or { }).texts or [ ];
         };
@@ -150,14 +158,23 @@ in
 
   # The tree unpinEmbedWrap stages.
   tree = pkgs: name: rows:
-    pkgs.buildPackages.runCommand "${name}-licenses"
+    let
+      b = pkgs.buildPackages;
+      parts = lib.concatMapStringsSep " " (r: "${harvest pkgs r}") rows;
+    in
+    b.runCommand "${name}-licenses"
       {
-        nativeBuildInputs = [ pkgs.buildPackages.python3Minimal ];
+        nativeBuildInputs = [ b.python3Minimal ];
         passthru.components = map (r: "${r.pname}-${r.version}") rows;
         passthru.rows = rows;
         # What has to be in the cache for `unpin source`.
         passthru.sources = lib.concatMap (r: r.sources ++ r.patches ++ r.crates) rows;
+        # The same, as JSON with the upstream URLs, for the release's notice file.
+        passthru.notice = b.runCommand "${name}-license-notice"
+          { nativeBuildInputs = [ b.python3Minimal ]; } ''
+          python3 ${./mklicense.py} notice "$out" ${parts}
+        '';
       } ''
-      python3 ${./mklicense.py} merge "$out" ${lib.concatMapStringsSep " " (r: "${harvest pkgs r}") rows}
+      python3 ${./mklicense.py} merge "$out" ${parts}
     '';
 }
