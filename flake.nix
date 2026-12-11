@@ -2823,7 +2823,7 @@ EOF
             (componentLicenses.components
               {
                 rustStd = rustStdRow pkgs;
-                inherit (pkgs.buildPackages) fetchurl;
+                inherit (pkgs) buildPackages;
                 vfs = { path = builtins.unsafeDiscardStringContext "${vfsCore}"; rows = vfsLicenseRows pkgs; };
               }
               roots (licenseBaseRows pkgs cosmo));

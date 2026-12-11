@@ -19,6 +19,8 @@ let
   #   acknowledge  sentences its license wants shown, where they are not quoted whole
   #          in the text
   #   patches  version -> fetchurl arguments of what nixpkgs' postPatch applies by path
+  #   components  buildPackages -> drv -> components nixpkgs' recipe copies in by path
+  #          (a second source, data), as passthru.unpinComponents would list them
   overrides = import ./licenses-overrides.nix;
 
   # nixpkgs.lib.licenses values, a list of them, or an SPDX string.
@@ -64,7 +66,7 @@ let
     builtins.any (v: if builtins.isList v then builtins.any has v else has v)
       (builtins.attrValues (d.drvAttrs or { }));
 
-  walk = rustStd: vfs: roots:
+  walk = rustStd: vfs: extra: roots:
     let
       item = d: {
         # One entry per derivation, whichever output named it.
@@ -85,6 +87,7 @@ let
          else [ ])
         ++ lib.optional ((i.val.cargoDeps or null) != null) (rustStd (rustcOf i.val))
         ++ lib.optionals (vfs != null && isDrv i.val && usesVfs vfs i.val) vfs.rows
+        ++ lib.optionals (isDrv i.val) (builtins.filter usable (extra i.val))
         ++ builtins.filter usable (i.val.unpinComponents or [ ]));
     });
 
@@ -144,11 +147,13 @@ in
   # neither a source nor declared components is a wrapper (runCommand, symlinkJoin)
   # whose walk finds nothing.
   # vfs: { path; rows; }, the rows a build that compiles vfs/ in gets.
-  components = { rustStd, fetchurl, vfs ? null }: roots: base:
+  components = { rustStd, buildPackages, vfs ? null }: roots: base:
     let
+      inherit (buildPackages) fetchurl;
+      extra = d: ((overrides.${pnameOf d} or { }).components or (_: _: [ ])) buildPackages d;
       empty = builtins.filter
         (d: !(hasCode (rowOf fetchurl d)) && (d.unpinComponents or [ ]) == [ ]) roots;
-      rows = builtins.filter hasCode (map (rowOf fetchurl) (walk rustStd vfs (roots ++ base)));
+      rows = builtins.filter hasCode (map (rowOf fetchurl) (walk rustStd vfs extra (roots ++ base)));
     in
     if roots == [ ] || empty != [ ]
     then throw "no license components in: ${toString (map (d: d.name) empty)}; declare them in passthru.unpinComponents"
