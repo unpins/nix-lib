@@ -140,6 +140,12 @@ let
       } ''
       python3 ${./mklicense.py} component "$rowPath" "$spdx" "$out"
     '';
+
+  # The derivations whose links made the shipped programs: a root, or for a root
+  # that links nothing (a runCommand wrapper, python's onefile) what it declares.
+  linkRoots = roots: lib.concatMap (d:
+    if ((d.stdenv or { }).cc or null) != null then [ d ]
+    else builtins.filter isDrv (d.unpinComponents or [ ])) (builtins.filter isDrv roots);
 in
 {
   # rustStd: rustc version -> the standard library's row.
@@ -147,23 +153,45 @@ in
   # neither a source nor declared components is a wrapper (runCommand, symlinkJoin)
   # whose walk finds nothing.
   # vfs: { path; rows; }, the rows a build that compiles vfs/ in gets.
-  components = { rustStd, buildPackages, vfs ? null }: roots: base:
+  # The rows, and for the link check the store name of every output of a walked
+  # derivation -> its component ("" for a derivation with no code of its own).
+  analyse = { rustStd, buildPackages, vfs ? null }: roots: base:
     let
       inherit (buildPackages) fetchurl;
       extra = d: ((overrides.${pnameOf d} or { }).components or (_: _: [ ])) buildPackages d;
       empty = builtins.filter
         (d: !(hasCode (rowOf fetchurl d)) && (d.unpinComponents or [ ]) == [ ]) roots;
-      rows = builtins.filter hasCode (map (rowOf fetchurl) (walk rustStd vfs extra (roots ++ base)));
+      walked = walk rustStd vfs extra (roots ++ base);
+      rows = builtins.filter hasCode (map (rowOf fetchurl) walked);
+      # A plain row names the derivations the link takes it from in `linkedFrom`.
+      owner = d:
+        let
+          r = rowOf fetchurl d;
+          c = if hasCode r then "${r.pname}-${r.version}" else "";
+          outs = x: map (o: baseNameOf (builtins.unsafeDiscardStringContext x.${o}.outPath))
+            (x.outputs or [ "out" ]);
+        in
+        map (n: lib.nameValuePair n c)
+          (if isDrv d then outs d else lib.concatMap outs (d.linkedFrom or [ ]));
     in
     if roots == [ ] || empty != [ ]
     then throw "no license components in: ${toString (map (d: d.name) empty)}; declare them in passthru.unpinComponents"
-    else
-    # The native and the folded build of one package are two derivations with
-    # the same source: one row.
-    lib.sort (a: b: a.pname < b.pname) (lib.unique rows);
+    else {
+      # The native and the folded build of one package are two derivations with
+      # the same source: one row.
+      rows = lib.sort (a: b: a.pname < b.pname) (lib.unique rows);
+      owners = {
+        names = builtins.listToAttrs (lib.concatMap owner walked);
+        # A plain row whose store path is not one derivation (rust-std ships in
+        # each rust toolchain build) names it by pattern in `linkedNames`.
+        patterns = lib.concatMap (d: map (re: [ re "${d.pname}-${d.version}" ]) (d.linkedNames or [ ]))
+          (builtins.filter (d: !(isDrv d)) walked);
+      };
+    };
 
-  # The tree unpinEmbedWrap stages.
-  tree = pkgs: name: rows:
+  # The tree unpinEmbedWrap stages. `roots` keep their link records in
+  # nix-support/unpin-links (flake.nix unpinKeepLinksSh).
+  tree = pkgs: name: { rows, owners ? { names = { }; patterns = [ ]; }, roots ? [ ] }:
     let
       b = pkgs.buildPackages;
       parts = lib.concatMapStringsSep " " (r: "${harvest pkgs r}") rows;
@@ -176,6 +204,17 @@ in
         # What has to be in the cache for `unpin source`.
         passthru.sources = lib.concatMap (r: r.sources ++ r.patches ++ r.crates) rows;
         # The same, as JSON with the upstream URLs, for the release's notice file.
+        # Whether every store archive the roots' links took code from belongs to
+        # a listed component: link-check.json, and a warning per miss.
+        passthru.linkCheck = b.runCommand "${name}-link-check"
+          {
+            nativeBuildInputs = [ b.python3Minimal ];
+            owners = builtins.toJSON owners;
+            passAsFile = [ "owners" ];
+          } ''
+          python3 ${./mklicense.py} linkcheck "$out" "$ownersPath" ${
+            lib.concatMapStringsSep " " (d: "${d.out or d}/nix-support/unpin-links") (linkRoots roots)}
+        '';
         passthru.notice = b.runCommand "${name}-license-notice"
           { nativeBuildInputs = [ b.python3Minimal ]; } ''
           python3 ${./mklicense.py} notice "$out" ${parts}

@@ -481,6 +481,214 @@
         # -flto, so musl folds INTO the whole-program LTO. That is what makes the
         # darwin static-name-capture class a darwin one — there libSystem stays
         # outside the module. Verify with `llvm-ar x` on a cached libc.a.
+        # The link capture the engine cc runs (captureLinks), and the cosmocc
+        # shim too. `why` is the linker flag that lists the archive members a
+        # link extracted, beside the sidecar: lld's --why-extract on ELF, GNU
+        # ld's map on cosmo; none on darwin and windows (archive level).
+        unpinCaptureScript = { isWinTarget, isDarwinTarget, why }:
+          let
+          # Records each executable link to a per-output sidecar (objs + .a,
+          # split local vs /nix/store) — the source the multicall hook reads
+          # back for a program's objs/internalArchives. Inputs resolved to
+          # absolute paths so the sidecar stays valid in the later postBuild.
+          # Object suffixes the capture shim recognises. CMake targeting Windows
+          # names its objects `.obj`; autotools/meson emit `.o` everywhere. The
+          # shim bails when it counts zero objects, so on a cmake mingw package
+          # it wrote no sidecar at all and the fold died with "no link sidecar"
+          # (srt — and aom/jxl/avif/heif/openjpeg would have followed). Appended
+          # only for windows, so the shell text of every other target's wrapper
+          # — and its drv — stays put.
+          objSuffixes = "*.o|*.lo" + nixpkgs.lib.optionalString isWinTarget "|*.obj";
+          # CMake's Windows-GNU platform passes objects AND libraries through
+          # @response files, so the argv the shim sees carries no object at all:
+          # it wrote no sidecar and the fold died with "no link sidecar" after a
+          # full srt build. Splice the files back into the argument list. Only
+          # for windows — every other target's wrapper text, and drv, stays put.
+          # CMake on Windows-GNU `ar`s a target's own objects into `objects.a` and
+          # links it under --whole-archive. Record those separately: the fold has
+          # to take them WHOLE (as the program's objects), while an ordinary `.a`
+          # keeps archive semantics and yields only referenced members. Recorded
+          # in ADDITION to the normal classification — a second mention of an
+          # archive whose members are already defined pulls nothing — so the
+          # existing lines stay byte-identical and no other target's drv moves.
+          waInit = nixpkgs.lib.optionalString isWinTarget ''; __wa=0; whole=""'';
+          waFlags = nixpkgs.lib.optionalString isWinTarget ''
+                -Wl,--whole-archive|--whole-archive) __wa=1 ;;
+                -Wl,--no-whole-archive|--no-whole-archive) __wa=0 ;;
+                # Any other -Wl option is a LINKER FLAG, never an input, and one
+                # of them ends in `.a`: CMake's `-Wl,--out-implib,libfoo.dll.a`
+                # matched the archive arm below and the fold then tried to open
+                # the flag as a file. Harmless while no sidecar was written.
+                -Wl,*) ;;'';
+          waRecord = nixpkgs.lib.optionalString isWinTarget ''[ "$__wa" = 1 ] && whole="$whole$p
+            "
+                  '';
+          waEmit = nixpkgs.lib.optionalString isWinTarget ''
+
+              printf '%s' "$whole"  | while IFS= read -r x; do [ -n "$x" ] && echo "WHOLEA $x"; done'';
+          # CMake on Windows-GNU `ar`s the objects into `objects.a` and links THAT
+          # with --whole-archive, so a genuine program link can carry zero objects
+          # on the command line — srt built completely and then died at the fold
+          # with "no link sidecar". A build-tree archive is an equally good signal
+          # there; a store-path one is not, that is an ordinary dependency link.
+          localArchiveCounts =
+            nixpkgs.lib.optionalString isWinTarget ''[ -n "''${locala}" ] || '';
+          rspExpand = nixpkgs.lib.optionalString isWinTarget ''
+
+            set -f
+            set -- $(for a in "$@"; do
+              case "$a" in
+                @?*)     f=''${a#@};     [ -f "$f" ] && tr -d '"' < "$f" || printf '%s\n' "$a" ;;
+                -Wl,@?*) f=''${a#-Wl,@}; [ -f "$f" ] && tr -d '"' < "$f" || printf '%s\n' "$a" ;;
+                *) printf '%s\n' "$a" ;;
+              esac
+            done)
+            set +f
+          '';
+          captureScript = ''
+            #!/bin/sh
+            [ -n "''${UNPIN_LINK_DIR:-}" ] || exit 0
+            mkdir -p "$UNPIN_LINK_DIR" 2>/dev/null || exit 0${rspExpand}
+            out=""; link=1; prev=""
+            for a in "$@"; do
+              case "$prev" in -o) out="$a" ;; esac
+              case "$a" in
+                -c|-E|-S|-shared|-r|--relocatable|-i) link=0 ;;
+              esac
+              prev="$a"
+            done
+            [ "$link" = 1 ] || exit 0
+            [ -n "$out" ] || exit 0
+            case "$out" in ${objSuffixes}|*.so|*.so.*|*.os) exit 0 ;; esac
+            nobj=0; objs=""; locala=""; storea=""; ldirs=""; lnames=""; prev=""${waInit}
+            for a in "$@"; do
+              # separated forms: -L <dir>, -l <name>
+              case "$prev" in
+                -L) ldirs="$ldirs $a" ;;
+                -l) lnames="$lnames $a" ;;
+              esac
+              case "$a" in
+                -L?*) ldirs="$ldirs ''${a#-L}" ;;
+                -l?*) lnames="$lnames ''${a#-l}" ;;${waFlags}
+                ${objSuffixes})
+                  case "$a" in /*) p="$a" ;; *) p="$(pwd)/$a" ;; esac
+                  nobj=$((nobj+1)); objs="$objs$p
+            " ;;
+                *.a)
+                  case "$a" in /*) p="$a" ;; *) p="$(pwd)/$a" ;; esac
+                  ${waRecord}case "$p" in
+                    /nix/store/*) storea="$storea$p
+            " ;;
+                    *) locala="$locala$p
+            " ;;
+                  esac ;;
+              esac
+              prev="$a"
+            done
+            # Resolve `-L<dir> -l<name>` to a static lib<name>.a (autotools
+            # packages — bash — pass their bundled internal libs this way, not
+            # as positional `.a`). First match per name, ld search order;
+            # build-tree dir => LOCALA (fold into the module), /nix/store =>
+            # STOREA. Names with no `.a` in any -L dir (libc/-ldl/-lm) resolve
+            # to a shared lib or the sysroot and are correctly skipped.
+            set -f
+            for nm in $lnames; do
+              for d in $ldirs; do
+                cand="$d/lib$nm.a"
+                [ -f "$cand" ] || continue
+                case "$cand" in /*) p="$cand" ;; *) p="$(pwd)/$cand" ;; esac
+                case "$p" in
+                  /nix/store/*) storea="$storea$p
+            " ;;
+                  *) locala="$locala$p
+            " ;;
+                esac
+                break
+              done
+            done
+            set +f
+            ${localArchiveCounts}[ "$nobj" -ge 1 ] || exit 0
+            # Sidecar is keyed by program name (grep, sed, …); a windows link
+            # outputs `<prog>.exe`, so strip `.exe` to keep the name the hook's
+            # inferLinkInputs lookup expects (`<prog>.link`, not `<prog>.exe.link`).
+            b="$(basename "$out")"; b="''${b%.exe}"
+            {
+              echo "CWD $(pwd)"
+              printf '%s' "$objs"   | while IFS= read -r x; do [ -n "$x" ] && echo "OBJ $x"; done
+              printf '%s' "$locala" | while IFS= read -r x; do [ -n "$x" ] && echo "LOCALA $x"; done
+              printf '%s' "$storea" | while IFS= read -r x; do [ -n "$x" ] && echo "STOREA $x"; done${waEmit}
+            } > "$UNPIN_LINK_DIR/$b.link"${whyEmit}
+            exit 0
+          '';
+          # The license check reads the members (a `.a` on the command line is
+          # not code in the binary); the wrapper appends what this prints.
+          whyEmit = nixpkgs.lib.optionalString (why != "") ''
+
+            echo "${why}"'';
+          in captureScript;
+
+        # `drv` with its links recorded, when its cc does not record them (the
+        # engine cc, mkEngineRust and cosmocc do): shims for the cc names on PATH,
+        # and rustc's linker, which nixpkgs sets by full path.
+        withLinkCapture = pkgs: drv:
+          let
+            st = drv.stdenv or null;
+            host = st.hostPlatform;
+            cc = st.cc;
+            mkPkgs = pkgs.buildPackages;
+            script = mkPkgs.writeScript "unpin-capture" (unpinCaptureScript {
+              isWinTarget = host.isWindows; isDarwinTarget = host.isDarwin; why = "";
+            });
+            shims = mkPkgs.runCommand "unpin-capture-shims" { } (''
+              mkdir -p $out/bin
+            '' + nixpkgs.lib.concatMapStrings (t: ''
+              if [ -e ${cc}/bin/${t} ]; then
+                printf '#!/bin/sh\n[ -n "$UNPIN_CAPTURE_LINKS" ] && %s "$@"\nexec %s "$@"\n' \
+                  ${script} ${cc}/bin/${t} > $out/bin/${t}
+                chmod +x $out/bin/${t}
+              fi
+            '') (map (n: "${cc.targetPrefix}${n}") [ "cc" "c++" "clang" "clang++" "gcc" "g++" ]
+                  ++ nixpkgs.lib.optionals (cc.targetPrefix != "") [ "cc" "c++" "clang" "clang++" ]));
+            hook = mkPkgs.makeSetupHook { name = "unpin-capture-links"; }
+              (mkPkgs.writeText "unpin-capture-links.sh" (unpinKeepLinksSh + ''
+                _unpinShims() { export PATH="${shims}/bin:$PATH"; }
+                preConfigureHooks+=(_unpinShims)
+                # nixpkgs' cargo hooks pass the linker on the command line; a
+                # -C linker in RUSTFLAGS comes later and wins.
+                [ -e "${shims}/bin/${cc.targetPrefix}cc" ] &&
+                  export RUSTFLAGS="''${RUSTFLAGS:+$RUSTFLAGS }-C linker=${shims}/bin/${cc.targetPrefix}cc"
+              ''));
+            captured = (drv.unpinCapture or false) || (cc.cc.unpinCapture or false);
+          in
+          if st == null || st.cc or null == null || captured || !(drv ? overrideAttrs) then drv
+          else drv.overrideAttrs (o: { nativeBuildInputs = (o.nativeBuildInputs or [ ]) ++ [ hook ]; });
+
+        # Turns the link capture on and keeps its records in `$out/nix-support/
+        # unpin-links` for the license check (licenses.nix `linkCheck`), which
+        # otherwise die with the build dir. The store hashes are upper-cased: a
+        # record names every archive of the link, and as a reference it would put
+        # each one in the output's closure.
+        unpinKeepLinksSh = ''
+          export UNPIN_CAPTURE_LINKS=1
+          export UNPIN_LINK_DIR="''${NIX_BUILD_TOP:-$TMPDIR}/.unpin-links"
+          _unpinKeepLinks() {
+            local f d="$out/nix-support/unpin-links"
+            for f in "$UNPIN_LINK_DIR"/*.link "$UNPIN_LINK_DIR"/*.why "$UNPIN_LINK_DIR"/*.map; do
+              [ -f "$f" ] || continue
+              mkdir -p "$d"
+              # A GNU ld map: only the archive members it took, without the
+              # reference under each.
+              case $f in
+                *.map) awk '/^Archive member included/ { p = 1; next }
+                            /^(Discarded input sections|Allocating common|Memory Configuration)/ { p = 0 }
+                            p && /^[^ \t]+\(/ && !seen[$0]++' "$f" ;;
+                *) cat "$f" ;;
+              esac | sed 's|/nix/store/\([0-9a-z]\{32\}\)|/nix/store/\U\1|g' > "$d/''${f##*/}"
+            done
+          }
+          postFixupHooks+=(_unpinKeepLinks)
+        '';
+
         unpinAdapterStdenv =
           { pkgs, toolchain ? unpinToolchain pkgs.stdenv.buildPlatform.system
           , target, optClass ? "-O2", cxx ? true, native ? false, lto ? false
@@ -582,141 +790,14 @@
             # so the engine never shells out to xcrun. Empty on non-darwin.
             darwinEnvSetup = nixpkgs.lib.optionalString isDarwinTarget
               "export SDKROOT=${pkgs.apple-sdk.sdkroot}; unset DEVELOPER_DIR; ";
-            # Records each executable link to a per-output sidecar (objs + .a,
-            # split local vs /nix/store) — the source the multicall hook reads
-            # back for a program's objs/internalArchives. Inputs resolved to
-            # absolute paths so the sidecar stays valid in the later postBuild.
-            # Object suffixes the capture shim recognises. CMake targeting Windows
-            # names its objects `.obj`; autotools/meson emit `.o` everywhere. The
-            # shim bails when it counts zero objects, so on a cmake mingw package
-            # it wrote no sidecar at all and the fold died with "no link sidecar"
-            # (srt — and aom/jxl/avif/heif/openjpeg would have followed). Appended
-            # only for windows, so the shell text of every other target's wrapper
-            # — and its drv — stays put.
-            objSuffixes = "*.o|*.lo" + nixpkgs.lib.optionalString isWinTarget "|*.obj";
-            # CMake's Windows-GNU platform passes objects AND libraries through
-            # @response files, so the argv the shim sees carries no object at all:
-            # it wrote no sidecar and the fold died with "no link sidecar" after a
-            # full srt build. Splice the files back into the argument list. Only
-            # for windows — every other target's wrapper text, and drv, stays put.
-            # CMake on Windows-GNU `ar`s a target's own objects into `objects.a` and
-            # links it under --whole-archive. Record those separately: the fold has
-            # to take them WHOLE (as the program's objects), while an ordinary `.a`
-            # keeps archive semantics and yields only referenced members. Recorded
-            # in ADDITION to the normal classification — a second mention of an
-            # archive whose members are already defined pulls nothing — so the
-            # existing lines stay byte-identical and no other target's drv moves.
-            waInit = nixpkgs.lib.optionalString isWinTarget ''; __wa=0; whole=""'';
-            waFlags = nixpkgs.lib.optionalString isWinTarget ''
-                  -Wl,--whole-archive|--whole-archive) __wa=1 ;;
-                  -Wl,--no-whole-archive|--no-whole-archive) __wa=0 ;;
-                  # Any other -Wl option is a LINKER FLAG, never an input, and one
-                  # of them ends in `.a`: CMake's `-Wl,--out-implib,libfoo.dll.a`
-                  # matched the archive arm below and the fold then tried to open
-                  # the flag as a file. Harmless while no sidecar was written.
-                  -Wl,*) ;;'';
-            waRecord = nixpkgs.lib.optionalString isWinTarget ''[ "$__wa" = 1 ] && whole="$whole$p
-              "
-                    '';
-            waEmit = nixpkgs.lib.optionalString isWinTarget ''
-
-                printf '%s' "$whole"  | while IFS= read -r x; do [ -n "$x" ] && echo "WHOLEA $x"; done'';
-            # CMake on Windows-GNU `ar`s the objects into `objects.a` and links THAT
-            # with --whole-archive, so a genuine program link can carry zero objects
-            # on the command line — srt built completely and then died at the fold
-            # with "no link sidecar". A build-tree archive is an equally good signal
-            # there; a store-path one is not, that is an ordinary dependency link.
-            localArchiveCounts =
-              nixpkgs.lib.optionalString isWinTarget ''[ -n "''${locala}" ] || '';
-            rspExpand = nixpkgs.lib.optionalString isWinTarget ''
-
-              set -f
-              set -- $(for a in "$@"; do
-                case "$a" in
-                  @?*)     f=''${a#@};     [ -f "$f" ] && tr -d '"' < "$f" || printf '%s\n' "$a" ;;
-                  -Wl,@?*) f=''${a#-Wl,@}; [ -f "$f" ] && tr -d '"' < "$f" || printf '%s\n' "$a" ;;
-                  *) printf '%s\n' "$a" ;;
-                esac
-              done)
-              set +f
-            '';
-            captureScript = ''
-              #!/bin/sh
-              [ -n "''${UNPIN_LINK_DIR:-}" ] || exit 0
-              mkdir -p "$UNPIN_LINK_DIR" 2>/dev/null || exit 0${rspExpand}
-              out=""; link=1; prev=""
-              for a in "$@"; do
-                case "$prev" in -o) out="$a" ;; esac
-                case "$a" in
-                  -c|-E|-S|-shared|-r|--relocatable|-i) link=0 ;;
-                esac
-                prev="$a"
-              done
-              [ "$link" = 1 ] || exit 0
-              [ -n "$out" ] || exit 0
-              case "$out" in ${objSuffixes}|*.so|*.so.*|*.os) exit 0 ;; esac
-              nobj=0; objs=""; locala=""; storea=""; ldirs=""; lnames=""; prev=""${waInit}
-              for a in "$@"; do
-                # separated forms: -L <dir>, -l <name>
-                case "$prev" in
-                  -L) ldirs="$ldirs $a" ;;
-                  -l) lnames="$lnames $a" ;;
-                esac
-                case "$a" in
-                  -L?*) ldirs="$ldirs ''${a#-L}" ;;
-                  -l?*) lnames="$lnames ''${a#-l}" ;;${waFlags}
-                  ${objSuffixes})
-                    case "$a" in /*) p="$a" ;; *) p="$(pwd)/$a" ;; esac
-                    nobj=$((nobj+1)); objs="$objs$p
-              " ;;
-                  *.a)
-                    case "$a" in /*) p="$a" ;; *) p="$(pwd)/$a" ;; esac
-                    ${waRecord}case "$p" in
-                      /nix/store/*) storea="$storea$p
-              " ;;
-                      *) locala="$locala$p
-              " ;;
-                    esac ;;
-                esac
-                prev="$a"
-              done
-              # Resolve `-L<dir> -l<name>` to a static lib<name>.a (autotools
-              # packages — bash — pass their bundled internal libs this way, not
-              # as positional `.a`). First match per name, ld search order;
-              # build-tree dir => LOCALA (fold into the module), /nix/store =>
-              # STOREA. Names with no `.a` in any -L dir (libc/-ldl/-lm) resolve
-              # to a shared lib or the sysroot and are correctly skipped.
-              set -f
-              for nm in $lnames; do
-                for d in $ldirs; do
-                  cand="$d/lib$nm.a"
-                  [ -f "$cand" ] || continue
-                  case "$cand" in /*) p="$cand" ;; *) p="$(pwd)/$cand" ;; esac
-                  case "$p" in
-                    /nix/store/*) storea="$storea$p
-              " ;;
-                    *) locala="$locala$p
-              " ;;
-                  esac
-                  break
-                done
-              done
-              set +f
-              ${localArchiveCounts}[ "$nobj" -ge 1 ] || exit 0
-              # Sidecar is keyed by program name (grep, sed, …); a windows link
-              # outputs `<prog>.exe`, so strip `.exe` to keep the name the hook's
-              # inferLinkInputs lookup expects (`<prog>.link`, not `<prog>.exe.link`).
-              b="$(basename "$out")"; b="''${b%.exe}"
-              {
-                echo "CWD $(pwd)"
-                printf '%s' "$objs"   | while IFS= read -r x; do [ -n "$x" ] && echo "OBJ $x"; done
-                printf '%s' "$locala" | while IFS= read -r x; do [ -n "$x" ] && echo "LOCALA $x"; done
-                printf '%s' "$storea" | while IFS= read -r x; do [ -n "$x" ] && echo "STOREA $x"; done${waEmit}
-              } > "$UNPIN_LINK_DIR/$b.link"
-              exit 0
-            '';
+            captureScript = unpinCaptureScript {
+              inherit isWinTarget isDarwinTarget;
+              why = nixpkgs.lib.optionalString (!isDarwinTarget && !isWinTarget)
+                "-Wl,--why-extract=$UNPIN_LINK_DIR/$b.why";
+            };
+            whyArg = nixpkgs.lib.optionalString captureLinks " \\$__why";
             captureCall = nixpkgs.lib.optionalString captureLinks
-              "[ -n \"\\$UNPIN_CAPTURE_LINKS\" ] && \"$out/libexec/unpin-capture\" \"\\$@\"";
+              "__why=\\$([ -n \"\\$UNPIN_CAPTURE_LINKS\" ] && \"$out/libexec/unpin-capture\" \"\\$@\")";
             # The `-r`-safe linker for the ENGINE route — lldRSafe's counterpart.
             #
             # Off the engine, a `$CC -r` reaches an r-safe ld.lld through the
@@ -777,7 +858,7 @@
             # wrapper actually execs — take it from the toolchain instead of
             # repeating the literal, which drifts silently at the next bump.
             ccUnwrapped = pkgs.runCommand "unpin-cc-unwrapped-${target}"
-              { passthru = { isGNU = true; inherit (toolchain) version; };
+              { passthru = { isGNU = true; inherit (toolchain) version; unpinCapture = captureLinks; };
                 inherit captureScript; } ''
               mkdir -p $out/bin $out/libexec
               printf '%s' "$captureScript" > $out/libexec/unpin-capture
@@ -839,7 +920,7 @@
                   set -- "\$@" "\$__a"
                 done
               fi
-              ${uniqNamesProbe}${darwinEnvSetup}exec ${toolchain}/bin/llvm $2 -target ${target}${isoWcharFlag}${darwinStubFlag} "\$@" ${engineRSafeLdFlag}\$__opt${winFortifyOff}\$__lto${uniqNamesArg}
+              ${uniqNamesProbe}${darwinEnvSetup}exec ${toolchain}/bin/llvm $2 -target ${target}${isoWcharFlag}${darwinStubFlag} "\$@" ${engineRSafeLdFlag}\$__opt${winFortifyOff}\$__lto${uniqNamesArg}${whyArg}
               EOF
                 chmod +x "$out/bin/$1"
               }
@@ -1172,10 +1253,7 @@ EOF
             } // appleSdkOverride);
             seedHook = sysrootSeedHook { inherit pkgs sysroot; };
             captureHook = pkgs.makeSetupHook { name = "unpin-capture-links"; }
-              (pkgs.writeText "unpin-capture-links.sh" ''
-                export UNPIN_CAPTURE_LINKS=1
-                export UNPIN_LINK_DIR="''${NIX_BUILD_TOP:-$TMPDIR}/.unpin-links"
-              '');
+              (pkgs.writeText "unpin-capture-links.sh" unpinKeepLinksSh);
             # The BUILD-machine compiler, and the assertion that the build
             # believed it. Two halves of one invariant, in one hook: they share a
             # gate and must never drift apart.
@@ -2800,7 +2878,11 @@ EOF
             b = pkgs.buildPackages;
           in
           [
-            { pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ]; }
+            {
+              pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ];
+              # dnsFallbackLib, built with whichever stdenv links the program.
+              linkedNames = [ "^[0-9a-z]{32}-unpin-dns-fallback-" ];
+            }
           ]
           ++ (if isCosmo then [ (cosmoStdenv b).licenseRow ] else [ rt.llvm ])
           ++ nixpkgs.lib.optionals (host.isLinux && !isCosmo) [ rt.musl rt.muslHeaders rt.bsdHeaders (zstdDecoderRow b) ]
@@ -2809,6 +2891,8 @@ EOF
         # rust-overlay carries every release, nixpkgs' rustc (darwin) included.
         rustStdRow = pkgs: version:
           let rust = (rust-overlay.lib.mkRustBin { } pkgs.buildPackages).stable.${version}; in {
+            # The std rlibs, in whichever toolchain build linked the binary.
+            linkedNames = [ "-rust[a-z]*(-[a-z0-9_]+)*-${nixpkgs.lib.escapeRegex version}($|-)" ];
             pname = "rust-std";
             inherit version;
             license = "MIT OR Apache-2.0";
@@ -2820,7 +2904,7 @@ EOF
         licenseTree = pkgs: licenseTreeFor { inherit pkgs; cosmo = pkgs.stdenv.hostPlatform.isCosmo or false; };
         licenseTreeFor = { pkgs, cosmo }: name: roots:
           componentLicenses.tree pkgs name
-            (componentLicenses.components
+            ({ inherit roots; } // componentLicenses.analyse
               {
                 rustStd = rustStdRow pkgs;
                 inherit (pkgs) buildPackages;
@@ -4428,7 +4512,7 @@ CBODY
           , modules                  # [ multicallModule manifest, … ]
           , nameOverrides ? { }      # { oldName = newName; } collision fixes
           , defaultApplet ? null     # applet name to run bare (null = list)
-          , embedLicenses ? false
+          , embedLicenses ? true
           , toolchain ? unpinToolchain pkgs.stdenv.buildPlatform.system
           , target ? pkgs.pkgsStatic.stdenv.hostPlatform.config
           }:
@@ -5366,7 +5450,7 @@ CBODY
                 if baseStdenv.hostPlatform.isCosmo or false
                 then
                   let
-                    cs = import ./cosmocc.nix { pkgs = buildPackages; };
+                    cs = import ./cosmocc.nix { pkgs = buildPackages; linkCapture = cosmoLinkCapture; };
                     wiring = cs.mkCrossWiring {
                       inherit buildPackages baseStdenv;
                       targetArch = baseStdenv.hostPlatform.parsed.cpu.name;
@@ -5614,7 +5698,7 @@ CBODY
           , windowsCosmo ? false
           , linuxOnly ? false
           , own_software ? false
-          , embedLicenses ? false    # license texts and source list in the ZIP
+          , embedLicenses ? true     # license texts and source list in the ZIP
           # Embed the package's own man pages into the binary via `withMan`
           # (as `unpin/man/*` ZIP entries), so `unpin man <pkg>` works offline with
           # no companion asset. Default-on across the catalog: packages with no
@@ -6229,7 +6313,10 @@ CBODY
                       propagatedBuildInputs = noIconv (old.propagatedBuildInputs or [ ]);
                     })
                   else withDarwinIconv pkgs drv;
-                core = darwinIconvFixed (dropSharedLibs (filterEnableStaticOnDarwin (applyOptSsp rawHooked)));
+                core0 = darwinIconvFixed (dropSharedLibs (filterEnableStaticOnDarwin (applyOptSsp rawHooked)));
+                # A build off the engine cc (nixpkgs' Rust on darwin, librsvg there)
+                # records its links through PATH and cargo shims instead.
+                core = if embedLicenses then withLinkCapture pkgs core0 else core0;
                 # `multicall.hiddenModules = pkgs: [ { package; build; programs; } ]`:
                 # programs of ANOTHER package's build, folded into this binary
                 # with no dispatcher row, no man page and no announced name. The
@@ -7283,7 +7370,10 @@ CBODY
             [ "windows" "rust-overlay" "bins" "env" "nativeBuildInputs" "cargoBuildFlags"
               "dnsFallback" "auditable" ] // {
             pname = "${a.pname}-${tg.triple}";
-            nativeBuildInputs = [ rust npkgs.rustPlatform.cargoSetupHook ]
+            # The engine cc's link capture (on in its own stdenv, not in this one).
+            nativeBuildInputs = [ rust npkgs.rustPlatform.cargoSetupHook
+                (npkgs.makeSetupHook { name = "unpin-capture-links"; }
+                  (npkgs.writeText "unpin-capture-links.sh" unpinKeepLinksSh)) ]
               ++ lib'.optional auditable npkgs.cargo-auditable
               ++ nativeBuildInputs;
             env = env // {
@@ -7310,7 +7400,7 @@ CBODY
               '') bins}
               runHook postInstall
             '';
-            passthru = (a.passthru or { }) // { rustTarget = tg.triple; };
+            passthru = (a.passthru or { }) // { rustTarget = tg.triple; unpinCapture = true; };
           });
 
         # Rust-crate flake template. A thin wrapper over mkStandaloneFlake
@@ -7436,7 +7526,15 @@ CBODY
         # Native cosmoStdenv. Result is `stdenv // { cosmocc,
         # cosmoCCUnwrapped, cosmoBintoolsUnwrapped, platformBits, mkCrossWiring,
         # version }`; consumers usually want `.mkDerivation` and `.platformBits`.
-        cosmoStdenv = pkgs: import ./cosmocc.nix { inherit pkgs; };
+        cosmoStdenv = pkgs: import ./cosmocc.nix { inherit pkgs; linkCapture = cosmoLinkCapture; };
+        # GNU ld has no --why-extract; its map lists each archive member it took.
+        cosmoLinkCapture = {
+          script = unpinCaptureScript {
+            isWinTarget = false; isDarwinTarget = false;
+            why = "-Wl,-Map=$UNPIN_LINK_DIR/$b.map";
+          };
+          keepLinks = unpinKeepLinksSh;
+        };
 
         # `cosmoStaticCross pkgs` — symmetric with `pkgsCross.mingwW64`/
         # `pkgsStatic`: takes a build-host pkgs set (with cosmo wiring registered,
