@@ -412,6 +412,9 @@
               src = mingwCrtTar;
               only = [ "COPYING" "COPYING.MinGW-w64" "COPYING.MinGW-w64-runtime" "mingw-w64-crt"
                        "mingw-w64-headers" "mingw-w64-libraries/winpthreads" ];
+              # The import stubs every windows link takes, built from this crt
+              # (flake.nix winImportLibs).
+              linkedNames = [ "^[0-9a-z]{32}-unpin-win-implibs-" ];
             };
             mingwZig = {
               pname = "zig-mingw"; inherit (origPkgs.zig_0_16) version src;
