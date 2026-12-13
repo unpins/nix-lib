@@ -2880,8 +2880,10 @@ EOF
           [
             {
               pname = "unpins"; version = "1"; license = "MIT"; texts = [ ./LICENSE ];
-              # dnsFallbackLib, built with whichever stdenv links the program.
-              linkedNames = [ "^[0-9a-z]{32}-unpin-dns-fallback-" ];
+              # dnsFallbackLib and foreignDlLib, built with whichever stdenv
+              # links the program. polyfill-glibc waives the notice for what it
+              # adds to the foreign-dl helper.
+              linkedNames = [ "^[0-9a-z]{32}-unpin-dns-fallback-" "^[0-9a-z]{32}-unpin-foreign-dl-" ];
             }
           ]
           ++ (if isCosmo then [ (cosmoStdenv b).licenseRow ] else [ rt.llvm ])
