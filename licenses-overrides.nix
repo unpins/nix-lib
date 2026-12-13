@@ -88,7 +88,16 @@ in
       license = [ "Artistic-1.0-Perl" "GPL-1.0-or-later" ];
       src = d.perl-cross-src;
     }] else [ ])
-    ++ (if builtins.match ".*zlib.*" (d.preConfigure or "") != null then [ b.zlib ] else [ ]);
+    ++ (if builtins.match ".*zlib.*" (d.preConfigure or "") != null then [
+      (let z = b.zlib; in {
+        inherit (z) pname version src;
+        patches = z.patches or [ ];
+        license = "Zlib";
+        # The link takes the host's static zlib, which reaches perl as a
+        # callPackage argument and not as a derivation here: by name.
+        linkedNames = [ "^[0-9a-z]{32}-zlib(-[a-z0-9_]+)*-${builtins.replaceStrings [ "." ] [ "\\." ] z.version}$" ];
+      })
+    ] else [ ]);
   # pci.ids and usb.ids, compiled in.
   pciutils.components = b: _: [ b.hwdata ];
   usbutils.components = b: _: [ b.hwdata ];
