@@ -183,7 +183,10 @@ in
         # A plain row whose store path is not one derivation (rust-std ships in
         # each rust toolchain build) names it by pattern in `linkedNames`.
         patterns = lib.concatMap (d: map (re: [ re "${d.pname}-${d.version}" ]) (d.linkedNames or [ ]))
-          (builtins.filter (d: !(isDrv d)) walked);
+          (builtins.filter (d: !(isDrv d)) walked)
+        # Test frameworks reach only the test programs a build links next to
+        # the shipped ones, never through buildInputs: owned, no component.
+        ++ map (p: [ "^[0-9a-z]{32}-${p}-" "" ]) [ "atf" "check" "cmocka" "gtest" ];
       };
     };
 
