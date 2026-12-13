@@ -71,8 +71,9 @@ let
   # licenses.nix: cosmocc.zip has no sources. `only` follows COSMOPOLITAN in the
   # tree's Makefile, plus libc++. The driver links -nostdlib, so no libgcc.
   licenseRow = {
-    # Where the link takes it from, for the link check.
-    linkedFrom = [ cosmocc ];
+    # Where the link takes it from, for the link check: by name, since a
+    # package that extends its cosmo set (rsync) gets a cosmocc of its own.
+    linkedNames = [ "^[0-9a-z]{32}-cosmocc-${pkgs.lib.escapeRegex version}$" ];
     pname = "cosmopolitan";
     inherit version;
     license = "ISC";

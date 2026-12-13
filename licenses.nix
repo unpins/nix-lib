@@ -163,7 +163,6 @@ in
         (d: !(hasCode (rowOf fetchurl d)) && (d.unpinComponents or [ ]) == [ ]) roots;
       walked = walk rustStd vfs extra (roots ++ base);
       rows = builtins.filter hasCode (map (rowOf fetchurl) walked);
-      # A plain row names the derivations the link takes it from in `linkedFrom`.
       owner = d:
         let
           r = rowOf fetchurl d;
@@ -171,8 +170,7 @@ in
           outs = x: map (o: baseNameOf (builtins.unsafeDiscardStringContext x.${o}.outPath))
             (x.outputs or [ "out" ]);
         in
-        map (n: lib.nameValuePair n c)
-          (if isDrv d then outs d else lib.concatMap outs (d.linkedFrom or [ ]));
+        map (n: lib.nameValuePair n c) (if isDrv d then outs d else [ ]);
     in
     if roots == [ ] || empty != [ ]
     then throw "no license components in: ${toString (map (d: d.name) empty)}; declare them in passthru.unpinComponents"
