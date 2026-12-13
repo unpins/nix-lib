@@ -74,6 +74,11 @@
 #    compiler-rt and libc define everything it serves, while a copy here
 #    resolves libcalls LTO emits after the bitcode libc is compiled, so the
 #    std it drags in finds no `close` or `strlen` (ffmpeg's checkasm).
+#
+# 9. No shell completions where the build host cannot run the binary:
+#    nixpkgs makes them by running rsvg-convert under qemu-user, and a build
+#    never runs qemu. The static set builds no pixbuf loader, so completions
+#    are all nixpkgs' postInstall does there; a single binary ships none.
 { lib }:
 pkgs:
 let
@@ -147,7 +152,9 @@ in
     export NIX_LDFLAGS="''${NIX_LDFLAGS:-} -L$TMPDIR/gcc_s-shim"
   '';
 
-  postInstall = (oa.postInstall or "") + lib.optionalString engineRust ''
+  # See fix #9 above.
+  postInstall = lib.optionalString (pkgs.stdenv.buildPlatform.canExecute host) (oa.postInstall or "")
+    + lib.optionalString engineRust ''
     $AR t "$out/lib/librsvg-2.a" | grep '^compiler_builtins-' \
       | xargs $AR d "$out/lib/librsvg-2.a"
   '';
