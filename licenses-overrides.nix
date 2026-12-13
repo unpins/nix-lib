@@ -98,6 +98,8 @@ in
         linkedNames = [ "^[0-9a-z]{32}-zlib(-[a-z0-9_]+)*-${builtins.replaceStrings [ "." ] [ "\\." ] z.version}$" ];
       })
     ] else [ ]);
+  # nixpkgs says BSD-4-Clause; its LICENSE is the Info-ZIP license.
+  zip.license = [ "Info-ZIP" ];
   # pci.ids and usb.ids, compiled in.
   pciutils.components = b: _: [ b.hwdata ];
   usbutils.components = b: _: [ b.hwdata ];
