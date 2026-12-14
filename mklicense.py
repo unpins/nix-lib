@@ -24,7 +24,7 @@ GRANT = re.compile(
 OWNER = re.compile(r"^(portions )?(copyright\b.*(\d{4}|\(c\)|\u00a9)|\(c\) |\u00a9)", re.I)
 # Standard texts with nothing to fill in. A permissive text carries its owner's
 # copyright line, so it has to come from the source.
-STANDARD = re.compile(r"^(APSL|A?GPL|LGPL|MPL|Apache|EPL|CDDL|Artistic|GFDL)-")
+STANDARD = re.compile(r"^(APSL|A?GPL|LGPL|MPL|OFL|Apache|EPL|CDDL|Artistic|GFDL)-")
 MAX_TEXT = 1 << 20
 # The sentences some licenses want shown: the BSD advertising clause, OpenSSL,
 # PHP, Zend; IJG and Khronos. Either quoted, or ended by the next clause.
