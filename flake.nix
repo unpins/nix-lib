@@ -485,7 +485,7 @@
         # shim too. `why` is the linker flag that lists the archive members a
         # link extracted, beside the sidecar: lld's --why-extract on ELF, GNU
         # ld's map on cosmo; none on darwin and windows (archive level).
-        unpinCaptureScript = { isWinTarget, isDarwinTarget, why }:
+        unpinCaptureScript = { isWinTarget, why }:
           let
           # Records each executable link to a per-output sidecar (objs + .a,
           # split local vs /nix/store) — the source the multicall hook reads
@@ -637,27 +637,35 @@
             cc = st.cc;
             mkPkgs = pkgs.buildPackages;
             script = mkPkgs.writeScript "unpin-capture" (unpinCaptureScript {
-              isWinTarget = host.isWindows; isDarwinTarget = host.isDarwin; why = "";
+              isWinTarget = host.isWindows; why = "";
             });
             shims = mkPkgs.runCommand "unpin-capture-shims" { } (''
               mkdir -p $out/bin
             '' + nixpkgs.lib.concatMapStrings (t: ''
               if [ -e ${cc}/bin/${t} ]; then
-                printf '#!/bin/sh\n[ -n "$UNPIN_CAPTURE_LINKS" ] && %s "$@"\nexec %s "$@"\n' \
+                # The cc-wrapper behind it adds NIX_LDFLAGS: most of the -L.
+                printf '#!/bin/sh\n[ -n "$UNPIN_CAPTURE_LINKS" ] && %s "$@" $NIX_LDFLAGS $NIX_LDFLAGS_${cc.suffixSalt}\nexec %s "$@"\n' \
                   ${script} ${cc}/bin/${t} > $out/bin/${t}
                 chmod +x $out/bin/${t}
               fi
             '') (map (n: "${cc.targetPrefix}${n}") [ "cc" "c++" "clang" "clang++" "gcc" "g++" ]
-                  ++ nixpkgs.lib.optionals (cc.targetPrefix != "") [ "cc" "c++" "clang" "clang++" ]));
-            hook = mkPkgs.makeSetupHook { name = "unpin-capture-links"; }
-              (mkPkgs.writeText "unpin-capture-links.sh" (unpinKeepLinksSh + ''
-                _unpinShims() { export PATH="${shims}/bin:$PATH"; }
-                preConfigureHooks+=(_unpinShims)
-                # nixpkgs' cargo hooks pass the linker on the command line; a
-                # -C linker in RUSTFLAGS comes later and wins.
-                [ -e "${shims}/bin/${cc.targetPrefix}cc" ] &&
-                  export RUSTFLAGS="''${RUSTFLAGS:+$RUSTFLAGS }-C linker=${shims}/bin/${cc.targetPrefix}cc"
-              ''));
+                  ++ nixpkgs.lib.optionals (cc.targetPrefix != "") [ "cc" "c++" "clang" "clang++" ])
+            + ''
+              if [ -e $out/bin/${cc.targetPrefix}cc ]; then
+                # Only what cargo builds for the target has --target: a build
+                # script keeps its own linker. The last -C linker wins.
+                printf '#!/bin/sh\ncase " $* " in *" --target "*) exec "$@" -C linker=%s ;; esac\nexec "$@"\n' \
+                  $out/bin/${cc.targetPrefix}cc > $out/rustc-wrapper
+                chmod +x $out/rustc-wrapper
+              fi
+            '');
+            hook = captureLinksHook mkPkgs ''
+              _unpinShims() { export PATH="${shims}/bin:$PATH"; }
+              preConfigureHooks+=(_unpinShims)
+              # nixpkgs' cargo hooks set the linker. Not through RUSTFLAGS: cargo
+              # then drops the rustflags of every config file.
+              [ -e ${shims}/rustc-wrapper ] && export RUSTC_WRAPPER=${shims}/rustc-wrapper
+            '';
             captured = (drv.unpinCapture or false) || (cc.cc.unpinCapture or false);
           in
           if st == null || st.cc or null == null || captured || !(drv ? overrideAttrs) then drv
@@ -688,6 +696,8 @@
           }
           postFixupHooks+=(_unpinKeepLinks)
         '';
+        captureLinksHook = pkgs: extra: pkgs.makeSetupHook { name = "unpin-capture-links"; }
+          (pkgs.writeText "unpin-capture-links.sh" (unpinKeepLinksSh + extra));
 
         unpinAdapterStdenv =
           { pkgs, toolchain ? unpinToolchain pkgs.stdenv.buildPlatform.system
@@ -791,7 +801,7 @@
             darwinEnvSetup = nixpkgs.lib.optionalString isDarwinTarget
               "export SDKROOT=${pkgs.apple-sdk.sdkroot}; unset DEVELOPER_DIR; ";
             captureScript = unpinCaptureScript {
-              inherit isWinTarget isDarwinTarget;
+              inherit isWinTarget;
               why = nixpkgs.lib.optionalString (!isDarwinTarget && !isWinTarget)
                 "-Wl,--why-extract=$UNPIN_LINK_DIR/$b.why";
             };
@@ -1252,8 +1262,7 @@ EOF
               extraBuildCommands = ccExtraBuildCommands;
             } // appleSdkOverride);
             seedHook = sysrootSeedHook { inherit pkgs sysroot; };
-            captureHook = pkgs.makeSetupHook { name = "unpin-capture-links"; }
-              (pkgs.writeText "unpin-capture-links.sh" unpinKeepLinksSh);
+            captureHook = captureLinksHook pkgs "";
             # The BUILD-machine compiler, and the assertion that the build
             # believed it. Two halves of one invariant, in one hook: they share a
             # gate and must never drift apart.
@@ -2853,10 +2862,15 @@ EOF
         # one that copies vfsCore into its source; a package that links vfs/
         # from a separate object derivation declares these in
         # passthru.unpinComponents.
-        vfsLicenseRows = pkgs:
-          let b = pkgs.buildPackages; in [
-            (zstdDecoderRow b)
-            {
+        vfsLicenseRows = pkgs: map (v: v.row) (vfsLicenses pkgs);
+        vfsLicenses = pkgs:
+          let
+            b = pkgs.buildPackages;
+            # The whole directory, or the one file that holds the code.
+            paths = file: map (p: builtins.unsafeDiscardStringContext "${p}") [ vfsCore file ];
+          in [
+            { paths = paths (vfsCore + "/zstddeclib.c"); row = zstdDecoderRow b; }
+            { paths = paths (vfsCore + "/miniz.c"); row = {
               pname = "miniz"; version = "3.0.2"; license = "MIT"; only = [ "LICENSE" ];
               srcs = [
                 (b.fetchurl {
@@ -2866,7 +2880,7 @@ EOF
                 ./vfs/miniz.c
                 ./vfs/miniz.h
               ];
-            }
+            }; }
           ];
 
         # Code every binary links without naming it in buildInputs: the engine's
@@ -2910,7 +2924,7 @@ EOF
               {
                 rustStd = rustStdRow pkgs;
                 inherit (pkgs) buildPackages;
-                vfs = { path = builtins.unsafeDiscardStringContext "${vfsCore}"; rows = vfsLicenseRows pkgs; };
+                vfs = vfsLicenses pkgs;
               }
               roots (licenseBaseRows pkgs cosmo));
 
@@ -7374,8 +7388,7 @@ CBODY
             pname = "${a.pname}-${tg.triple}";
             # The engine cc's link capture (on in its own stdenv, not in this one).
             nativeBuildInputs = [ rust npkgs.rustPlatform.cargoSetupHook
-                (npkgs.makeSetupHook { name = "unpin-capture-links"; }
-                  (npkgs.writeText "unpin-capture-links.sh" unpinKeepLinksSh)) ]
+                (captureLinksHook npkgs "") ]
               ++ lib'.optional auditable npkgs.cargo-auditable
               ++ nativeBuildInputs;
             env = env // {
@@ -7532,10 +7545,10 @@ CBODY
         # GNU ld has no --why-extract; its map lists each archive member it took.
         cosmoLinkCapture = {
           script = unpinCaptureScript {
-            isWinTarget = false; isDarwinTarget = false;
+            isWinTarget = false;
             why = "-Wl,-Map=$UNPIN_LINK_DIR/$b.map";
           };
-          keepLinks = unpinKeepLinksSh;
+          hook = pkgs: captureLinksHook pkgs "";
         };
 
         # `cosmoStaticCross pkgs` — symmetric with `pkgsCross.mingwW64`/

@@ -41,6 +41,24 @@ in
   # nixpkgs says APSL-1.0. What glib pulls is BIND's res_*, ns_* and dst_*;
   # Apple's dns*.c (APSL-2.0, not allowed in a GPL program) is not linked.
   libresolv.license = [ "ISC" "BSD-3-Clause" "BSD-2-Clause" ];
+  # The README has the exception for documents that embed the fonts.
+  ghostscript-fonts-std.texts = [ "README" ];
+  # Apple's, 113, has BSD-4-Clause in citrus_mskanji.c. The other is GNU's.
+  libiconv.license = version: own: own ++ (if version == "113" then [ "BSD-4-Clause" ] else [ ]);
+  # nixpkgs names the Artistic half only.
+  perl.license = [ "Artistic-1.0-Perl" "GPL-1.0-or-later" ];
+  # nixpkgs says "free". Its COPYING: the cMaps are Adobe's, the rest Glyph & Cog's.
+  poppler-data.license = [ "BSD-3-Clause" "GPL-2.0-only OR GPL-3.0-only" ];
+  # Derivations of ours, or of nixpkgs, without a meta.license.
+  gawk.license = [ "GPL-3.0-or-later" ];
+  gvim.license = [ "Vim" ];
+  icu4c.license = [ "Unicode-3.0" ];
+  perf-linux.license = [ "GPL-2.0-only" ];
+  procps-ng.license = [ "GPL-2.0-or-later" "LGPL-2.1-or-later" ];
+  unzip.license = [ "Info-ZIP" ];
+  vim.license = [ "Vim" ];
+  # nixpkgs builds it from a tarball inside CTAN's source package.
+  biber.upstream = "https://github.com/plk/biber";
   busybox-w32-for-git.license = [ "GPL-2.0-only" ];
   # The MIT text is in the README and the POD, not in a license file.
   Encode-HanExtra.texts = [ "README" ];

@@ -32,6 +32,7 @@ rec {
     postPatch = (oa.postPatch or "") + ''
       cat ${./extra-terminfo.src} >> misc/terminfo.src
     '';
+    passthru = (oa.passthru or { }) // { unpinPatches = [ ./extra-terminfo.src ]; };
     configureFlags = (oa.configureFlags or [ ]) ++ [
       "--with-fallbacks=${fallbackTerminals}"
     ];
@@ -45,6 +46,7 @@ rec {
     postPatch = (oa.postPatch or "") + ''
       cat ${./extra-terminfo.src} >> misc/terminfo.src
     '';
+    passthru = (oa.passthru or { }) // { unpinPatches = [ ./extra-terminfo.src ]; };
     configureFlags = (oa.configureFlags or [ ]) ++ [
       "--disable-database"
       "--with-fallbacks=${fallbackTerminals}"

@@ -15,7 +15,9 @@ let
   #   skip   a tool or test library that dependencies list as an input; a package
   #          that ships it is a root and is never skipped
   #   license  what the source says, where nixpkgs' meta is missing or wrong
+  #          (or version -> nixpkgs' list -> list, for a name that two sources share)
   #   texts  extra glob patterns for the license search
+  #   upstream  URL of a source that nixpkgs takes from inside another one
   #   acknowledge  sentences its license wants shown, where they are not quoted whole
   #          in the text
   #   patches  version -> fetchurl arguments of what nixpkgs' postPatch applies by path
@@ -60,11 +62,14 @@ let
         in if m == null then null else lib.last m)
         (builtins.filter builtins.isAttrs (lib.flatten (d.nativeBuildInputs or [ ]))));
 
-  # Whether `d` copies nix-lib's vfs/ into its source (`cp ${vfsCore}/*.c`).
-  usesVfs = vfs: d:
-    let has = v: builtins.isString v && lib.hasInfix vfs.path v; in
-    builtins.any (v: if builtins.isList v then builtins.any has v else has v)
-      (builtins.attrValues (d.drvAttrs or { }));
+  # The rows of what `d` copies of nix-lib's vfs/ into its source, all of it
+  # (`cp ${vfsCore}/*.c`) or one file (`${vfsCore + "/miniz.c"}`).
+  vfsRowsOf = vfs: d:
+    let
+      attrs = builtins.filter builtins.isString
+        (lib.concatMap lib.toList (builtins.attrValues (d.drvAttrs or { })));
+      uses = v: builtins.any (p: builtins.any (lib.hasInfix p) attrs) v.paths;
+    in map (v: v.row) (builtins.filter uses vfs);
 
   walk = rustStd: vfs: extra: roots:
     let
@@ -86,7 +91,7 @@ let
            (lib.flatten [ (i.val.buildInputs or [ ]) (i.val.propagatedBuildInputs or [ ]) ])
          else [ ])
         ++ lib.optional ((i.val.cargoDeps or null) != null) (rustStd (rustcOf i.val))
-        ++ lib.optionals (vfs != null && isDrv i.val && usesVfs vfs i.val) vfs.rows
+        ++ lib.optionals (isDrv i.val) (vfsRowsOf vfs i.val)
         ++ lib.optionals (isDrv i.val) (builtins.filter usable (extra i.val))
         ++ builtins.filter usable (i.val.unpinComponents or [ ]));
     });
@@ -95,7 +100,11 @@ let
     let cargo = d.cargoDeps or null; in {
       pname = pnameOf d;
       version = toString (d.version or (lib.getVersion d));
-      license = (overrides.${pnameOf d} or { }).license or (spdxOf (d.meta.license or d.license or [ ]));
+      license =
+        let
+          own = spdxOf (d.meta.license or d.license or [ ]);
+          ov = (overrides.${pnameOf d} or { }).license or own;
+        in if builtins.isFunction ov then ov d.version own else ov;
       sources = builtins.filter (s: s != null && s != "")
         (lib.toList (d.src or [ ]) ++ lib.toList (d.srcs or [ ]));
       patches = builtins.filter (p: p != null) (lib.toList (d.patches or [ ]))
@@ -112,15 +121,23 @@ let
   hasCode = r: r.sources != [ ] || r.texts != [ ];
 
   # Where a source came from; "" for a file kept in a tree (nixpkgs, nix-lib).
-  upstreamOf = s:
+  # nixpkgs leaves resolvedUrl empty for a source declared with `urls`.
+  upstreamOf = fetchurl: s:
     if !(builtins.isAttrs s) then ""
-    else if s ? resolvedUrl then s.resolvedUrl
-    else if (s.urls or [ ]) != [ ] then builtins.head s.urls
+    else if (s.resolvedUrl or "") != "" then s.resolvedUrl
+    else if (s.urls or [ ]) != [ ]
+    then builtins.head ((fetchurl.resolveUrl or (u: [ u ])) (builtins.head s.urls))
     else if s ? url then s.url + lib.optionalString (s ? rev) "@${s.rev}"
     else "";
 
   harvest = pkgs: r:
-    let b = pkgs.buildPackages; in
+    let
+      b = pkgs.buildPackages;
+      upstream = upstreamOf b.fetchurl;
+      # A source given as a string has no URL to read.
+      source = s: let u = upstream s; in if u == "" then ov.upstream or "" else u;
+      ov = overrides.${r.pname} or { };
+    in
     b.runCommand "license-${lib.strings.sanitizeDerivationName r.pname}-${r.version}"
       {
         nativeBuildInputs = [ b.python3Minimal b.libarchive ];
@@ -131,9 +148,9 @@ let
           patches = map (s: "${s}") r.patches;
           crates = map (s: "${s}") r.crates;
           texts = map (s: "${s}") r.texts;
-          upstream = map upstreamOf (r.sources ++ r.patches ++ r.crates);
-          acknowledge = (overrides.${r.pname} or { }).acknowledge or [ ];
-          globs = (overrides.${r.pname} or { }).texts or [ ];
+          upstream = map source r.sources ++ map upstream (r.patches ++ r.crates);
+          acknowledge = ov.acknowledge or [ ];
+          globs = ov.texts or [ ];
         };
         passAsFile = [ "row" ];
         spdx = "${b.spdx-license-list-data.text}/text";
@@ -152,17 +169,19 @@ in
   # roots: the package's own builds; base: rows every binary gets. A root with
   # neither a source nor declared components is a wrapper (runCommand, symlinkJoin)
   # whose walk finds nothing.
-  # vfs: { path; rows; }, the rows a build that compiles vfs/ in gets.
+  # vfs: [ { paths; row; } ], the row of a build that copies one of `paths`.
   # The rows, and for the link check the store name of every output of a walked
   # derivation -> its component ("" for a derivation with no code of its own).
-  analyse = { rustStd, buildPackages, vfs ? null }: roots: base:
+  analyse = { rustStd, buildPackages, vfs }: roots: base:
     let
       inherit (buildPackages) fetchurl;
       extra = d: ((overrides.${pnameOf d} or { }).components or (_: _: [ ])) buildPackages d;
       empty = builtins.filter
         (d: !(hasCode (rowOf fetchurl d)) && (d.unpinComponents or [ ]) == [ ]) roots;
       walked = walk rustStd vfs extra (roots ++ base);
-      rows = builtins.filter hasCode (map (rowOf fetchurl) walked);
+      licensed = r: if r.license != [ ] then r else
+        throw "no license for ${r.pname}: set its meta.license, or add it to licenses-overrides.nix";
+      rows = map licensed (builtins.filter hasCode (map (rowOf fetchurl) walked));
       owner = d:
         let
           r = rowOf fetchurl d;
@@ -192,7 +211,7 @@ in
 
   # The tree unpinEmbedWrap stages. `roots` keep their link records in
   # nix-support/unpin-links (flake.nix unpinKeepLinksSh).
-  tree = pkgs: name: { rows, owners ? { names = { }; patterns = [ ]; }, roots ? [ ] }:
+  tree = pkgs: name: { rows, owners, roots }:
     let
       b = pkgs.buildPackages;
       parts = lib.concatMapStringsSep " " (r: "${harvest pkgs r}") rows;
@@ -201,21 +220,21 @@ in
       {
         nativeBuildInputs = [ b.python3Minimal ];
         passthru.components = map (r: "${r.pname}-${r.version}") rows;
-        passthru.rows = rows;
         # What has to be in the cache for `unpin source`.
         passthru.sources = lib.concatMap (r: r.sources ++ r.patches ++ r.crates) rows;
-        # The same, as JSON with the upstream URLs, for the release's notice file.
         # Whether every store archive the roots' links took code from belongs to
-        # a listed component: link-check.json, and a warning per miss.
+        # a listed component: link-check.json, which action-build's gate reads.
         passthru.linkCheck = b.runCommand "${name}-link-check"
           {
             nativeBuildInputs = [ b.python3Minimal ];
             owners = builtins.toJSON owners;
             passAsFile = [ "owners" ];
           } ''
-          python3 ${./mklicense.py} linkcheck "$out" "$ownersPath" ${
+          python3 ${./linkcheck.py} "$out" "$ownersPath" ${
             lib.concatMapStringsSep " " (d: "${d.out or d}/nix-support/unpin-links") (linkRoots roots)}
         '';
+        # The embedded content as JSON, with the upstream URLs, for the release's
+        # license file.
         passthru.notice = b.runCommand "${name}-license-notice"
           { nativeBuildInputs = [ b.python3Minimal ]; } ''
           python3 ${./mklicense.py} notice "$out" ${parts}

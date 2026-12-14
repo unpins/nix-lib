@@ -7,8 +7,8 @@
 #   - mkCrossWiring          : helpers for pkgsCross.cosmo (cross-stdenv injection)
 #
 # `pkgs` is the build-side nixpkgs (linux-gnu). `linkCapture`: flake.nix's
-# link capture { script; keepLinks; }, for the license check's link records.
-{ pkgs, linkCapture ? null }:
+# link capture { script; why; hook; }, for the license check's link records.
+{ pkgs, linkCapture }:
 
 let
   inherit (pkgs) lib;
@@ -255,15 +255,15 @@ let
   # the single-arch driver and shell shims. Parameterized by `archPrefix` so
   # cross-arch wiring can synthesize the right driver; native `cosmoStdenv`
   # uses `hostArch`.
-  captureCall = lib.optionalString (linkCapture != null)
+  captureCall =
     "__why=\\$([ -n \"\\$UNPIN_CAPTURE_LINKS\" ] && \"$out/unpin/capture\" \"\\$@\")";
-  captureArg = lib.optionalString (linkCapture != null) " \\$__why";
+  captureArg = " \\$__why";
 
   mkCcUnwrapped = archPrefix: pkgs.runCommand "cosmocc-cc-${version}-${archPrefix}-unwrapped"
     {
       passthru = {
         isGNU = true;
-        unpinCapture = linkCapture != null;
+        unpinCapture = true;
         version = "14.1.0";
       };
       meta = (cosmocc.meta or { }) // {
@@ -279,12 +279,11 @@ let
     for f in ${cosmocc}/bin/*; do
       ln -s "$f" "$out/bin/$(basename "$f")"
     done
-    ${lib.optionalString (linkCapture != null) ''
-      # cosmocc's libexec is linked in, read-only.
-      mkdir -p $out/unpin
-      printf '%s' ${lib.escapeShellArg linkCapture.script} > $out/unpin/capture
-      chmod +x $out/unpin/capture
-    ''}
+    # cosmocc's libexec is linked in, read-only.
+    mkdir -p $out/unpin
+    printf '%s' ${lib.escapeShellArg linkCapture.script} > $out/unpin/capture
+    chmod +x $out/unpin/capture
+
     wrap() {
       cat > "$out/bin/$1" <<EOF
     #!/bin/sh
@@ -456,10 +455,7 @@ let
         ccOverridden = buildPackages.overrideCC baseStdenv crossCC;
         withHook = ccOverridden.override (old: {
           extraNativeBuildInputs = (old.extraNativeBuildInputs or [ ])
-            ++ [ configSubHook apelinkHook noNlsHook ]
-            ++ lib.optional (linkCapture != null) (buildPackages.makeSetupHook
-              { name = "unpin-capture-links"; }
-              (buildPackages.writeText "unpin-capture-links.sh" linkCapture.keepLinks));
+            ++ [ configSubHook apelinkHook noNlsHook (linkCapture.hook buildPackages) ];
         });
         # cosmocc is static-only (no .so). Applying makeStaticLibraries here
         # (not lower) keeps it on the host-side cosmo stdenv only —
